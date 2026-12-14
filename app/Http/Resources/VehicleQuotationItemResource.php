@@ -20,6 +20,7 @@ class VehicleQuotationItemResource extends JsonResource
 
         return [
             'id' => $item->id,
+            'name' => $item->name,
             'manufacturer' => $item->manufacturer,
             'model' => $item->model,
             'quantity' => $item->quantity,

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AdminAgencyManagementController;
 use App\Http\Controllers\Api\V1\AdminDashboardController;
+use App\Http\Controllers\Api\V1\AdminInvoiceController;
 use App\Http\Controllers\Api\V1\AdminReportsController;
 use App\Http\Controllers\Api\V1\AdminVehicleController;
 use App\Http\Controllers\Api\V1\AdminVehicleQuotationController;
@@ -134,6 +135,11 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_agencies');
         Route::get('agencies/{agency}', [AgencyController::class, 'show'])
             ->middleware('permission:manage_agencies');
+        Route::get('agencies/{agency}/pdf', [AdminAgencyManagementController::class, 'pdf'])
+            ->middleware('permission:manage_agencies');
+        Route::get('agencies/{agency}/attachment', [AdminAgencyManagementController::class, 'attachment'])
+            ->middleware('permission:manage_agencies')
+            ->name('api.v1.agencies.attachment');
         Route::patch('agencies/{agency}', [AdminAgencyManagementController::class, 'update'])
             ->middleware('permission:manage_agencies');
         Route::patch('agencies/{agency}/status', [AdminAgencyManagementController::class, 'updateStatus'])
@@ -158,6 +164,13 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_agencies');
         Route::post('admin/vehicle-quotations', [AdminVehicleQuotationController::class, 'store'])
             ->middleware('permission:manage_agencies');
+        Route::patch('admin/vehicle-quotations/{quotation}', [AdminVehicleQuotationController::class, 'update'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicle-quotations/{quotation}/attachment', [AdminVehicleQuotationController::class, 'attachment'])
+            ->middleware('permission:manage_agencies')
+            ->name('api.v1.admin.vehicle-quotations.attachment');
+        Route::get('admin/vehicle-quotations/{quotation}/pdf', [AdminVehicleQuotationController::class, 'pdf'])
+            ->middleware('permission:manage_agencies');
         Route::get('admin/vehicle-quotations/{quotation}', [AdminVehicleQuotationController::class, 'show'])
             ->middleware('permission:manage_agencies');
         Route::post('admin/vehicle-quotations/{quotation}/send', [AdminVehicleQuotationController::class, 'send'])
@@ -168,11 +181,41 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_agencies');
         Route::get('admin/vehicles/{vehicle}', [AdminVehicleController::class, 'show'])
             ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicles/{vehicle}/attachment', [AdminVehicleController::class, 'attachment'])
+            ->middleware('permission:manage_agencies')
+            ->name('api.v1.admin.vehicles.attachment');
+        Route::get('admin/vehicles/{vehicle}/pdf', [AdminVehicleController::class, 'pdf'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicles/{vehicle}/gallery/{file}', [AdminVehicleController::class, 'galleryItem'])
+            ->middleware('permission:manage_agencies')
+            ->name('api.v1.admin.vehicles.gallery-item');
         Route::patch('admin/vehicles/{vehicle}', [AdminVehicleController::class, 'update'])
             ->middleware('permission:manage_agencies');
         Route::get('admin/vehicle-sales-orders', [AdminVehicleSalesOrderController::class, 'index'])
             ->middleware('permission:manage_agencies');
         Route::get('admin/vehicle-sales-orders/{salesOrder}', [AdminVehicleSalesOrderController::class, 'show'])
+            ->middleware('permission:manage_agencies');
+        Route::post('admin/vehicle-sales-orders', [AdminVehicleSalesOrderController::class, 'store'])
+            ->middleware('permission:manage_agencies');
+        Route::patch('admin/vehicle-sales-orders/{salesOrder}', [AdminVehicleSalesOrderController::class, 'update'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicle-sales-orders/{salesOrder}/attachment', [AdminVehicleSalesOrderController::class, 'attachment'])
+            ->middleware('permission:manage_agencies')
+            ->name('api.v1.admin.vehicle-sales-orders.attachment');
+        Route::get('admin/vehicle-sales-orders/{salesOrder}/pdf', [AdminVehicleSalesOrderController::class, 'pdf'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/invoices', [AdminInvoiceController::class, 'index'])
+            ->middleware('permission:manage_agencies');
+        Route::post('admin/invoices', [AdminInvoiceController::class, 'store'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/invoices/{invoice}', [AdminInvoiceController::class, 'show'])
+            ->middleware('permission:manage_agencies');
+        Route::patch('admin/invoices/{invoice}', [AdminInvoiceController::class, 'update'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/invoices/{invoice}/attachment', [AdminInvoiceController::class, 'attachment'])
+            ->middleware('permission:manage_agencies')
+            ->name('api.v1.admin.invoices.attachment');
+        Route::get('admin/invoices/{invoice}/pdf', [AdminInvoiceController::class, 'pdf'])
             ->middleware('permission:manage_agencies');
         Route::get('admin/driver-applications', [DriverApplicationController::class, 'superadminIndex'])
             ->middleware('permission:manage_drivers');
@@ -188,6 +231,7 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:review_applications')
             ->group(function (): void {
                 Route::get('/', [AgentApplicationController::class, 'index'])->name('index');
+                Route::get('{application}/pdf', [AgentApplicationController::class, 'pdf'])->name('pdf');
                 Route::get('{application}', [AgentApplicationController::class, 'show'])->name('show');
                 Route::get('{application}/attachment', [AgentApplicationController::class, 'attachment'])->name('attachment');
                 Route::post('{application}/approve', [AgentApplicationController::class, 'approve'])->name('approve');

@@ -12,19 +12,50 @@ use App\Models\Agency;
 use App\Models\Membership;
 use App\Models\Organisation;
 use App\Models\User;
+use App\Support\SimplePdfDocument;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminAgencyManagementController extends Controller
 {
+    public function pdf(Agency $agency): Response
+    {
+        $this->ensureAgencyBelongsToOrganisation($agency);
+        $agency->load('region:id,name');
+
+        return SimplePdfDocument::download('agent-'.$agency->getKey().'.pdf', [
+            'Agent / Agency record', 'ID: '.$agency->getKey(), 'Name: '.$agency->name,
+            'Status: '.$agency->status, 'Business type: '.($agency->business_type ?? ''),
+            'Business ID: '.($agency->business_id ?? ''), 'Tax ID: '.($agency->tax_id ?? ''),
+            'License: '.($agency->license_number ?? ''), 'Registration authority: '.($agency->registration_authority ?? ''),
+            'Permit reference: '.($agency->permit_reference ?? ''), 'Permit expiry: '.$agency->permit_expiry?->toDateString(),
+            'Region: '.($agency->region?->name ?? ''), 'District: '.($agency->district ?? ''), 'Ward: '.($agency->ward ?? ''),
+            'Contact: '.($agency->contact_name ?? ''), 'Phone: '.($agency->phone ?? ''), 'Email: '.($agency->email ?? ''),
+            'Address: '.($agency->address ?? ''), 'Onboarding date: '.$agency->onboarding_date?->toDateString(),
+            'Risk: '.($agency->risk_level ?? ''), 'Rating: '.($agency->rating ?? ''), 'Notes: '.($agency->notes ?? ''),
+        ]);
+    }
+
     public function update(UpdateAgencyRequest $request, Agency $agency): AgencyResource
     {
         $this->ensureAgencyBelongsToOrganisation($agency);
         $values = $request->validated();
         abort_if($values === [], 422, 'Provide at least one agency field to update.');
+        $attachment = $values['attachment'] ?? null;
+        unset($values['attachment']);
 
-        DB::transaction(function () use ($request, $agency, $values): void {
+        DB::transaction(function () use ($request, $agency, $values, $attachment): void {
+            if ($attachment) {
+                if ($agency->attachment_path) {
+                    Storage::disk('local')->delete($agency->attachment_path);
+                }
+                $values['attachment_path'] = $attachment->store('agent-documents', 'local');
+                $values['attachment_name'] = $attachment->getClientOriginalName();
+            }
             $agency->update($values);
             $this->recordAudit($request, $agency, Agency::class, $agency->getKey(), 'agency.updated', [
                 'updated_fields' => array_keys($values),
@@ -32,6 +63,14 @@ class AdminAgencyManagementController extends Controller
         });
 
         return $this->agencyResource($agency->refresh());
+    }
+
+    public function attachment(Agency $agency): StreamedResponse
+    {
+        $this->ensureAgencyBelongsToOrganisation($agency);
+        abort_unless($agency->attachment_path, 404);
+
+        return Storage::disk('local')->download($agency->attachment_path, $agency->attachment_name ?? 'agent-document');
     }
 
     public function updateStatus(UpdateAgencyStatusRequest $request, Agency $agency): AgencyResource

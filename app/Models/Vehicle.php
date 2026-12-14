@@ -10,12 +10,24 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class Vehicle extends Model
 {
     /** @var list<string> */
-    protected $fillable = ['organisation_id', 'agency_id', 'reserved_for_quotation_id', 'reserved_for_quotation_item_id', 'registration_number', 'manufacturer', 'model', 'vin', 'color', 'status'];
+    protected $fillable = ['organisation_id', 'agency_id', 'reserved_for_quotation_id', 'reserved_for_quotation_item_id', 'registration_number', 'manufacturer', 'model', 'vin', 'color', 'status', 'name', 'year', 'registration_state', 'registration_document_reference', 'vehicle_use', 'motor_kw', 'battery_serial', 'payload_kg', 'battery_percentage', 'odometer_km', 'condition', 'region_id', 'supplier', 'warranty_expiry', 'amount', 'notes', 'attachment_path', 'attachment_name', 'gallery_paths'];
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return ['warranty_expiry' => 'date', 'amount' => 'decimal:2', 'motor_kw' => 'decimal:1', 'gallery_paths' => 'array'];
+    }
 
     /** @return BelongsTo<Agency, $this> */
     public function agency(): BelongsTo
     {
         return $this->belongsTo(Agency::class);
+    }
+
+    /** @return BelongsTo<Region, $this> */
+    public function region(): BelongsTo
+    {
+        return $this->belongsTo(Region::class);
     }
 
     /** @return HasMany<Lease, $this> */

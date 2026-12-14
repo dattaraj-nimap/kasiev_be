@@ -9,11 +9,15 @@ use App\Models\Agency;
 use App\Models\Organisation;
 use App\Models\Vehicle;
 use App\Models\VehicleQuotation;
+use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminVehicleQuotationController extends Controller
 {
@@ -21,16 +25,30 @@ class AdminVehicleQuotationController extends Controller
     {
         $filters = $request->validate([
             'agency_id' => ['sometimes', 'integer'],
+            'region' => ['sometimes', 'string', 'max:120'],
+            'agency_name' => ['sometimes', 'string', 'max:180'],
+            'search' => ['sometimes', 'string', 'max:180'],
             'status' => ['sometimes', 'in:draft,sent,approved,rejected,cancelled'],
+            'date_from' => ['sometimes', 'date_format:Y-m-d'],
+            'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
         return VehicleQuotationResource::collection(
             VehicleQuotation::query()
                 ->where('organisation_id', $this->organisation()->getKey())
-                ->with(['agency:id,name', 'items.agencyAssignments.vehicle', 'salesOrder'])
+                ->with(['agency:id,name,region_id', 'agency.region:id,name', 'items.agencyAssignments.vehicle', 'salesOrder'])
                 ->when(isset($filters['agency_id']), fn (Builder $query) => $query->where('agency_id', $filters['agency_id']))
+                ->when($filters['region'] ?? null, fn (Builder $query, string $region) => $query->whereHas('agency.region', fn (Builder $regionQuery) => $regionQuery->where('name', $region)))
+                ->when($filters['agency_name'] ?? null, fn (Builder $query, string $name) => $query->whereHas('agency', fn (Builder $agencyQuery) => $agencyQuery->where('name', 'like', "%{$name}%")))
+                ->when($filters['search'] ?? null, fn (Builder $query, string $search) => $query->where(function (Builder $subQuery) use ($search): void {
+                    $subQuery->where('quote_number', 'like', "%{$search}%")
+                        ->orWhere('name', 'like', "%{$search}%")
+                        ->orWhere('contract_reference', 'like', "%{$search}%");
+                }))
                 ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('status', $status))
+                ->when($filters['date_from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('contract_start_date', '>=', $date))
+                ->when($filters['date_to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('contract_start_date', '<=', $date))
                 ->latest('id')
                 ->paginate($filters['per_page'] ?? 15)
                 ->withQueryString(),
@@ -70,8 +88,6 @@ class AdminVehicleQuotationController extends Controller
                 ->where('status', 'available');
             if (isset($item['manufacturer'])) {
                 $stockQuery->where('manufacturer', $item['manufacturer']);
-            } else {
-                $stockQuery->whereNull('manufacturer');
             }
             abort_unless($stockQuery->count() >= $requestedQuantity, 409, 'There is not enough available stock for '.$item['model'].'.');
         }
@@ -82,29 +98,38 @@ class AdminVehicleQuotationController extends Controller
         $taxRate = (float) ($values['tax_rate'] ?? 0);
         $taxCents = (int) round(($subtotalCents - $discountCents) * $taxRate / 100);
 
-        $quotation = DB::transaction(function () use ($request, $organisation, $agency, $values, $subtotalCents, $discountCents, $taxRate, $taxCents): VehicleQuotation {
+        $attachment = $values['attachment'] ?? null;
+        unset($values['attachment']);
+        $attachmentPath = $attachment?->store('vehicle-quotation-documents', 'local');
+        $quotation = DB::transaction(function () use ($request, $organisation, $agency, $values, $subtotalCents, $discountCents, $taxRate, $taxCents, $attachment, $attachmentPath): VehicleQuotation {
             $quotation = VehicleQuotation::query()->create([
                 'organisation_id' => $organisation->getKey(),
                 'agency_id' => $agency->getKey(),
                 'created_by_user_id' => $request->user()->getAuthIdentifier(),
                 'quote_number' => $values['quote_number'],
+                'name' => $values['name'],
                 'contract_reference' => $values['contract_reference'],
                 'currency' => $values['currency'] ?? 'TZS',
                 'contract_start_date' => $values['contract_start_date'],
                 'contract_end_date' => $values['contract_end_date'] ?? null,
                 'valid_until' => $values['valid_until'] ?? null,
+                'validity' => $values['validity'] ?? null,
                 'subtotal' => $subtotalCents / 100,
                 'discount_amount' => $discountCents / 100,
                 'tax_rate' => $taxRate,
                 'tax_amount' => $taxCents / 100,
                 'total_amount' => ($subtotalCents - $discountCents + $taxCents) / 100,
                 'notes' => $values['notes'] ?? null,
+                'terms' => $values['terms'] ?? [],
+                'attachment_path' => $attachmentPath,
+                'attachment_name' => $attachment?->getClientOriginalName(),
                 'status' => 'draft',
             ]);
 
             foreach ($values['items'] as $item) {
                 $quotation->items()->create([
                     'manufacturer' => $item['manufacturer'] ?? null,
+                    'name' => $item['name'] ?? null,
                     'model' => $item['model'],
                     'quantity' => $item['quantity'],
                     'unit_price' => $item['unit_price'],
@@ -120,15 +145,92 @@ class AdminVehicleQuotationController extends Controller
 
         return response()->json([
             'message' => 'Vehicle quotation created as a draft.',
-            'data' => new VehicleQuotationResource($quotation->load(['agency:id,name', 'items.agencyAssignments.vehicle'])),
+            'data' => new VehicleQuotationResource($quotation->load(['agency:id,name,region_id', 'agency.region:id,name', 'items.agencyAssignments.vehicle'])),
         ], 201);
+    }
+
+    public function update(StoreVehicleQuotationRequest $request, VehicleQuotation $quotation): VehicleQuotationResource
+    {
+        abort_unless($quotation->organisation_id === $this->organisation()->getKey(), 404);
+        abort_unless($quotation->status === 'draft', 409, 'Only draft quotations can be edited.');
+        $values = $request->validated();
+        $agency = Agency::query()->where('organisation_id', $quotation->organisation_id)->where('status', 'active')->findOrFail($values['agency_id']);
+        $duplicateNumber = VehicleQuotation::query()->where('organisation_id', $quotation->organisation_id)
+            ->where('quote_number', $values['quote_number'])->whereKeyNot($quotation->getKey())->exists();
+        abort_if($duplicateNumber, 409, 'This quotation number is already in use.');
+        $subtotalCents = collect($values['items'])->sum(fn (array $item): int => (int) round((float) $item['unit_price'] * 100) * (int) $item['quantity']);
+        $discountCents = (int) round((float) ($values['discount_amount'] ?? 0) * 100);
+        abort_if($discountCents > $subtotalCents, 422, 'Discount cannot exceed the vehicle subtotal.');
+        $taxRate = (float) ($values['tax_rate'] ?? 0);
+        $taxCents = (int) round(($subtotalCents - $discountCents) * $taxRate / 100);
+        $attachment = $values['attachment'] ?? null;
+        unset($values['attachment']);
+
+        DB::transaction(function () use ($request, $quotation, $agency, $values, $subtotalCents, $discountCents, $taxRate, $taxCents, $attachment): void {
+            $updates = [
+                'agency_id' => $agency->getKey(), 'name' => $values['name'], 'quote_number' => $values['quote_number'],
+                'contract_reference' => $values['contract_reference'], 'contract_start_date' => $values['contract_start_date'],
+                'contract_end_date' => $values['contract_end_date'] ?? null, 'valid_until' => $values['valid_until'] ?? null,
+                'validity' => $values['validity'] ?? null, 'currency' => $values['currency'] ?? 'TZS',
+                'subtotal' => $subtotalCents / 100, 'discount_amount' => $discountCents / 100,
+                'tax_rate' => $taxRate, 'tax_amount' => $taxCents / 100,
+                'total_amount' => ($subtotalCents - $discountCents + $taxCents) / 100,
+                'notes' => $values['notes'] ?? null, 'terms' => $values['terms'] ?? [],
+            ];
+            if ($attachment) {
+                if ($quotation->attachment_path) {
+                    Storage::disk('local')->delete($quotation->attachment_path);
+                }
+                $updates['attachment_path'] = $attachment->store('vehicle-quotation-documents', 'local');
+                $updates['attachment_name'] = $attachment->getClientOriginalName();
+            }
+            $quotation->update($updates);
+            $quotation->items()->delete();
+            foreach ($values['items'] as $item) {
+                $quotation->items()->create([
+                    'manufacturer' => $item['manufacturer'] ?? null, 'name' => $item['name'] ?? null,
+                    'model' => $item['model'], 'quantity' => $item['quantity'], 'unit_price' => $item['unit_price'],
+                ]);
+            }
+            $this->recordAudit($request, $quotation, 'vehicle_quotation.updated', ['updated_fields' => array_keys($values)]);
+        });
+
+        return new VehicleQuotationResource($quotation->refresh()->load(['agency:id,name,region_id', 'agency.region:id,name', 'items.agencyAssignments.vehicle', 'salesOrder']));
+    }
+
+    public function attachment(VehicleQuotation $quotation): StreamedResponse
+    {
+        abort_unless($quotation->organisation_id === $this->organisation()->getKey(), 404);
+        abort_unless($quotation->attachment_path, 404);
+
+        return Storage::disk('local')->download($quotation->attachment_path, $quotation->attachment_name ?? 'quotation-document');
+    }
+
+    public function pdf(VehicleQuotation $quotation): Response
+    {
+        abort_unless($quotation->organisation_id === $this->organisation()->getKey(), 404);
+        $quotation->load(['agency:id,name,region_id', 'agency.region:id,name', 'items']);
+        $lines = [
+            'Vehicle quotation', 'Quotation: '.$quotation->quote_number, 'Name: '.($quotation->name ?? ''),
+            'Agent: '.($quotation->agency?->name ?? ''), 'Contract: '.$quotation->contract_reference,
+            'Start: '.$quotation->contract_start_date?->toDateString(), 'End: '.$quotation->contract_end_date?->toDateString(),
+            'Valid until: '.$quotation->valid_until?->toDateString(), 'Status: '.$quotation->status, '', 'Items:',
+        ];
+        foreach ($quotation->items as $item) {
+            $lines[] = ($item->name ?: $item->model).' | '.$item->model.' | Qty '.$item->quantity.' | TZS '.$item->unit_price;
+        }
+        array_push($lines, '', 'Subtotal: TZS '.$quotation->subtotal, 'Discount: TZS '.$quotation->discount_amount,
+            'Tax rate: '.$quotation->tax_rate.'%', 'Tax: TZS '.$quotation->tax_amount, 'Total: TZS '.$quotation->total_amount,
+            'Terms: '.implode(', ', $quotation->terms ?? []), 'Notes: '.($quotation->notes ?? ''));
+
+        return SimplePdfDocument::download('quotation-'.$quotation->getKey().'.pdf', $lines);
     }
 
     public function show(VehicleQuotation $quotation): VehicleQuotationResource
     {
         $this->ensureQuotationBelongsToOrganisation($quotation);
 
-        return new VehicleQuotationResource($quotation->load(['agency:id,name', 'items.agencyAssignments.vehicle', 'salesOrder']));
+        return new VehicleQuotationResource($quotation->load(['agency:id,name,region_id', 'agency.region:id,name', 'items.agencyAssignments.vehicle', 'salesOrder']));
     }
 
     public function send(Request $request, VehicleQuotation $quotation): JsonResponse
@@ -150,8 +252,6 @@ class AdminVehicleQuotationController extends Controller
                     ->where('status', 'available');
                 if ($item->manufacturer !== null) {
                     $stockQuery->where('manufacturer', $item->manufacturer);
-                } else {
-                    $stockQuery->whereNull('manufacturer');
                 }
                 $vehicles = $stockQuery->orderBy('id')->limit($item->quantity)->lockForUpdate()->get();
                 abort_unless($vehicles->count() === $item->quantity, 409, 'There is no longer enough available stock for '.$item->model.'.');
@@ -173,7 +273,7 @@ class AdminVehicleQuotationController extends Controller
 
         return response()->json([
             'message' => 'Quotation sent to the agency for approval.',
-            'data' => new VehicleQuotationResource($quotation->load(['agency:id,name', 'items.agencyAssignments.vehicle'])),
+            'data' => new VehicleQuotationResource($quotation->load(['agency:id,name,region_id', 'agency.region:id,name', 'items.agencyAssignments.vehicle'])),
         ]);
     }
 
@@ -197,7 +297,7 @@ class AdminVehicleQuotationController extends Controller
 
         return response()->json([
             'message' => 'Quotation cancelled and reserved vehicles released.',
-            'data' => new VehicleQuotationResource($quotation->load(['agency:id,name', 'items.agencyAssignments.vehicle'])),
+            'data' => new VehicleQuotationResource($quotation->load(['agency:id,name,region_id', 'agency.region:id,name', 'items.agencyAssignments.vehicle'])),
         ]);
     }
 

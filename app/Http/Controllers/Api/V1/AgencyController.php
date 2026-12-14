@@ -42,8 +42,11 @@ class AgencyController extends Controller
     {
         $filters = $request->validate([
             'search' => ['sometimes', 'string', 'max:180'],
-            'status' => ['sometimes', 'in:active,inactive,suspended'],
+            'status' => ['sometimes', 'in:active,inactive,suspended,approved'],
             'region_id' => ['sometimes', 'integer', 'exists:regions,id'],
+            'risk_level' => ['sometimes', 'in:Low,Medium,High'],
+            'date_from' => ['sometimes', 'date_format:Y-m-d'],
+            'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -60,8 +63,11 @@ class AgencyController extends Controller
                 'memberships.roles:id,name,slug',
             ])
             ->withCount('drivers')
-            ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status === 'approved' ? 'active' : $status))
             ->when($filters['region_id'] ?? null, fn ($query, int $regionId) => $query->where('region_id', $regionId))
+            ->when($filters['risk_level'] ?? null, fn ($query, string $riskLevel) => $query->where('risk_level', $riskLevel))
+            ->when($filters['date_from'] ?? null, fn ($query, string $date) => $query->whereDate('onboarding_date', '>=', $date))
+            ->when($filters['date_to'] ?? null, fn ($query, string $date) => $query->whereDate('onboarding_date', '<=', $date))
             ->when($filters['search'] ?? null, function ($query, string $search): void {
                 $query->where(function ($query) use ($search): void {
                     $query->where('name', 'like', "%{$search}%")

@@ -9,12 +9,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Agency extends Model
 {
     /** @var list<string> */
-    protected $fillable = ['organisation_id', 'region_id', 'name', 'business_id', 'tax_id', 'license_number', 'contact_name', 'email', 'phone', 'address', 'onboarding_date', 'risk_level', 'rating', 'status', 'notes'];
+    protected $fillable = ['organisation_id', 'region_id', 'name', 'business_id', 'tax_id', 'license_number', 'contact_name', 'email', 'phone', 'address', 'onboarding_date', 'risk_level', 'rating', 'status', 'notes', 'business_type', 'registration_authority', 'permit_reference', 'permit_expiry', 'district', 'ward', 'attachment_path', 'attachment_name'];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['onboarding_date' => 'date', 'rating' => 'decimal:2'];
+        return ['onboarding_date' => 'date', 'permit_expiry' => 'date', 'rating' => 'decimal:2'];
     }
 
     /** @return BelongsTo<Organisation, $this> */

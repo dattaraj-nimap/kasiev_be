@@ -8,11 +8,15 @@ use App\Http\Requests\UpdateVehicleRequest;
 use App\Http\Resources\VehicleResource;
 use App\Models\Organisation;
 use App\Models\Vehicle;
+use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminVehicleController extends Controller
 {
@@ -20,7 +24,12 @@ class AdminVehicleController extends Controller
     {
         $filters = $request->validate([
             'search' => ['sometimes', 'string', 'max:180'],
-            'status' => ['sometimes', 'in:available,assigned,maintenance,retired,reserved'],
+            'status' => ['sometimes', 'in:available,assigned,maintenance,retired,reserved,ready,complete'],
+            'region_id' => ['sometimes', 'integer', 'exists:regions,id'],
+            'region' => ['sometimes', 'string', 'max:120'],
+            'model' => ['sometimes', 'string', 'max:120'],
+            'date_from' => ['sometimes', 'date_format:Y-m-d'],
+            'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'agency_id' => ['sometimes', 'integer'],
             'unassigned' => ['sometimes', 'boolean', 'prohibited_with:agency_id'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
@@ -29,10 +38,23 @@ class AdminVehicleController extends Controller
 
         $vehicles = Vehicle::query()
             ->where('organisation_id', $organisation->getKey())
-            ->with(['agency:id,name', 'activeLease.driver.user:id,name', 'currentAgencyAssignment'])
+            ->with(['agency:id,name', 'region:id,name', 'activeLease.driver.user:id,name', 'currentAgencyAssignment'])
             ->when(isset($filters['agency_id']), fn (Builder $query) => $query->where('agency_id', $filters['agency_id']))
             ->when($filters['unassigned'] ?? false, fn (Builder $query) => $query->whereNull('agency_id'))
-            ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('status', $status))
+            ->when($filters['status'] ?? null, function (Builder $query, string $status): void {
+                if ($status === 'ready') {
+                    $query->where('status', 'available')->whereNull('agency_id');
+                } elseif ($status === 'complete') {
+                    $query->whereNotNull('agency_id');
+                } else {
+                    $query->where('status', $status);
+                }
+            })
+            ->when($filters['region_id'] ?? null, fn (Builder $query, int $regionId) => $query->where('region_id', $regionId))
+            ->when($filters['region'] ?? null, fn (Builder $query, string $region) => $query->whereHas('region', fn (Builder $regionQuery) => $regionQuery->where('name', $region)))
+            ->when($filters['model'] ?? null, fn (Builder $query, string $model) => $query->where('model', $model))
+            ->when($filters['date_from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '>=', $date))
+            ->when($filters['date_to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '<=', $date))
             ->when($filters['search'] ?? null, function (Builder $query, string $search): void {
                 $query->where(function (Builder $vehicleQuery) use ($search): void {
                     $vehicleQuery->where('registration_number', 'like', "%{$search}%")
@@ -76,7 +98,20 @@ class AdminVehicleController extends Controller
     {
         $organisation = $this->organisation();
         $values = $request->validated();
-        $this->ensureRegistrationIsAvailable($organisation->getKey(), $values['registration_number']);
+        if (! empty($values['registration_number'])) {
+            $this->ensureRegistrationIsAvailable($organisation->getKey(), $values['registration_number']);
+        }
+
+        $attachment = $values['attachment'] ?? null;
+        $gallery = $values['gallery'] ?? [];
+        unset($values['attachment'], $values['gallery']);
+        if ($attachment) {
+            $values['attachment_path'] = $attachment->store('vehicle-documents', 'local');
+            $values['attachment_name'] = $attachment->getClientOriginalName();
+        }
+        if ($gallery !== []) {
+            $values['gallery_paths'] = collect($gallery)->map(fn ($file): string => $file->store('vehicle-gallery', 'local'))->all();
+        }
 
         $vehicle = DB::transaction(function () use ($request, $organisation, $values): Vehicle {
             $vehicle = Vehicle::query()->create([
@@ -92,7 +127,7 @@ class AdminVehicleController extends Controller
 
         return response()->json([
             'message' => 'Vehicle added to the organisation inventory. Assign it to an agency when ready.',
-            'data' => new VehicleResource($vehicle->load(['agency:id,name', 'currentAgencyAssignment', 'agencyAssignments.agency:id,name'])),
+            'data' => new VehicleResource($vehicle->load(['agency:id,name', 'region:id,name', 'currentAgencyAssignment', 'agencyAssignments.agency:id,name'])),
         ], 201);
     }
 
@@ -102,10 +137,30 @@ class AdminVehicleController extends Controller
 
         return new VehicleResource($vehicle->load([
             'agency:id,name',
+            'region:id,name',
             'activeLease.driver.user:id,name',
             'currentAgencyAssignment',
             'agencyAssignments.agency:id,name',
         ]));
+    }
+
+    public function pdf(Vehicle $vehicle): Response
+    {
+        $this->ensureVehicleBelongsToOrganisation($vehicle);
+
+        return SimplePdfDocument::download('vehicle-'.$vehicle->getKey().'.pdf', [
+            'Vehicle inventory record', 'ID: '.$vehicle->getKey(), 'Name: '.($vehicle->name ?? ''),
+            'Model: '.$vehicle->model, 'Manufacturer: '.($vehicle->manufacturer ?? ''), 'Year: '.($vehicle->year ?? ''),
+            'VIN: '.($vehicle->vin ?? ''), 'Plate: '.($vehicle->registration_number ?? ''),
+            'Registration stage: '.($vehicle->registration_state ?? ''), 'Certificate: '.($vehicle->registration_document_reference ?? ''),
+            'Use: '.($vehicle->vehicle_use ?? ''), 'Motor kW: '.($vehicle->motor_kw ?? ''),
+            'Battery serial: '.($vehicle->battery_serial ?? ''), 'Colour: '.($vehicle->color ?? ''),
+            'Payload kg: '.($vehicle->payload_kg ?? ''), 'Battery percent: '.($vehicle->battery_percentage ?? ''),
+            'Odometer km: '.($vehicle->odometer_km ?? ''), 'Condition: '.($vehicle->condition ?? ''),
+            'Region ID: '.($vehicle->region_id ?? ''), 'Supplier: '.($vehicle->supplier ?? ''),
+            'Warranty expiry: '.$vehicle->warranty_expiry?->toDateString(), 'Amount TZS: '.($vehicle->amount ?? ''),
+            'Status: '.$vehicle->status, 'Notes: '.($vehicle->notes ?? ''),
+        ]);
     }
 
     public function update(UpdateVehicleRequest $request, Vehicle $vehicle): VehicleResource
@@ -114,8 +169,21 @@ class AdminVehicleController extends Controller
         $values = $request->validated();
         abort_if($values === [], 422, 'Provide at least one vehicle field to update.');
 
-        if (isset($values['registration_number']) && $values['registration_number'] !== $vehicle->registration_number) {
+        if (! empty($values['registration_number']) && $values['registration_number'] !== $vehicle->registration_number) {
             $this->ensureRegistrationIsAvailable($vehicle->organisation_id, $values['registration_number'], $vehicle->getKey());
+        }
+        $attachment = $values['attachment'] ?? null;
+        $gallery = $values['gallery'] ?? null;
+        unset($values['attachment'], $values['gallery']);
+        if ($attachment) {
+            if ($vehicle->attachment_path) {
+                Storage::disk('local')->delete($vehicle->attachment_path);
+            }
+            $values['attachment_path'] = $attachment->store('vehicle-documents', 'local');
+            $values['attachment_name'] = $attachment->getClientOriginalName();
+        }
+        if ($gallery !== null) {
+            $values['gallery_paths'] = collect($gallery)->map(fn ($file): string => $file->store('vehicle-gallery', 'local'))->all();
         }
         DB::transaction(function () use ($request, $vehicle, $values): void {
             $lockedVehicle = Vehicle::query()->whereKey($vehicle->getKey())->lockForUpdate()->firstOrFail();
@@ -133,6 +201,7 @@ class AdminVehicleController extends Controller
 
         return new VehicleResource($vehicle->refresh()->load([
             'agency:id,name',
+            'region:id,name',
             'activeLease.driver.user:id,name',
             'currentAgencyAssignment',
             'agencyAssignments.agency:id,name',
@@ -163,10 +232,28 @@ class AdminVehicleController extends Controller
             'message' => 'Vehicle returned to the organisation inventory.',
             'data' => new VehicleResource($vehicle->load([
                 'agency:id,name',
+                'region:id,name',
                 'currentAgencyAssignment',
                 'agencyAssignments.agency:id,name',
             ])),
         ]);
+    }
+
+    public function attachment(Vehicle $vehicle): StreamedResponse
+    {
+        $this->ensureVehicleBelongsToOrganisation($vehicle);
+        abort_unless($vehicle->attachment_path, 404);
+
+        return Storage::disk('local')->download($vehicle->attachment_path, $vehicle->attachment_name ?? 'vehicle-document');
+    }
+
+    public function galleryItem(Vehicle $vehicle, string $file): StreamedResponse
+    {
+        $this->ensureVehicleBelongsToOrganisation($vehicle);
+        $path = collect($vehicle->gallery_paths ?? [])->first(fn (string $storedPath): bool => basename($storedPath) === $file);
+        abort_unless($path, 404);
+
+        return Storage::disk('local')->download($path);
     }
 
     private function organisation(): Organisation

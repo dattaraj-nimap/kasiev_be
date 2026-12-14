@@ -20,11 +20,16 @@ class VehicleQuotationResource extends JsonResource
 
         return [
             'id' => $quotation->id,
+            'name' => $quotation->name,
             'quote_number' => $quotation->quote_number,
             'status' => $quotation->status,
             'agency' => $this->whenLoaded('agency', fn (): array => [
                 'id' => $quotation->agency->id,
                 'name' => $quotation->agency->name,
+                'region' => $quotation->agency->region ? [
+                    'id' => $quotation->agency->region->id,
+                    'name' => $quotation->agency->region->name,
+                ] : null,
             ]),
             'contract' => [
                 'reference' => $quotation->contract_reference,
@@ -32,6 +37,7 @@ class VehicleQuotationResource extends JsonResource
                 'end_date' => $quotation->contract_end_date?->toDateString(),
             ],
             'valid_until' => $quotation->valid_until?->toDateString(),
+            'validity' => $quotation->validity,
             'currency' => $quotation->currency,
             'subtotal' => $quotation->subtotal,
             'discount_amount' => $quotation->discount_amount,
@@ -39,6 +45,12 @@ class VehicleQuotationResource extends JsonResource
             'tax_amount' => $quotation->tax_amount,
             'total_amount' => $quotation->total_amount,
             'notes' => $quotation->notes,
+            'terms' => $quotation->terms ?? [],
+            'attachment' => $quotation->attachment_path ? [
+                'available' => true,
+                'name' => $quotation->attachment_name,
+                'download_url' => route('api.v1.admin.vehicle-quotations.attachment', ['quotation' => $quotation->id]),
+            ] : null,
             'decision_note' => $quotation->decision_note,
             'sent_at' => $quotation->sent_at?->toISOString(),
             'decided_at' => $quotation->decided_at?->toISOString(),

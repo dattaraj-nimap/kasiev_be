@@ -18,6 +18,10 @@ class StoreAgentApplicationRequest extends FormRequest
             'contactName' => 'contact_name',
             'onboardingDate' => 'onboarding_date',
             'risk' => 'risk_level',
+            'businessType' => 'business_type',
+            'registrationAuthority' => 'registration_authority',
+            'permitRef' => 'permit_reference',
+            'permitExpiry' => 'permit_expiry',
         ];
         $values = [];
 
@@ -64,20 +68,27 @@ class StoreAgentApplicationRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'max:180'],
+            'name' => ['required', 'string', 'max:150'],
             'region_id' => ['required', 'integer', Rule::exists('regions', 'id')->where('is_active', true)],
-            'contact' => ['nullable', 'string', 'max:30'],
+            'contact' => ['required', 'string', 'max:30'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')],
             'password' => ['required', 'confirmed', Password::min(12)],
-            'address' => ['nullable', 'string', 'max:1000'],
-            'license' => ['nullable', 'string', 'max:150'],
+            'address' => ['required', 'string', 'max:1000'],
+            'license' => ['required', 'string', 'max:150'],
+            'business_type' => ['nullable', 'in:Sole proprietor,Partnership,Company,Other'],
+            'registration_authority' => ['nullable', 'string', 'max:120'],
+            'permit_reference' => ['nullable', 'string', 'max:120'],
+            'permit_expiry' => ['nullable', 'date_format:Y-m-d'],
+            'district' => ['nullable', 'string', 'max:120'],
+            'ward' => ['nullable', 'string', 'max:120'],
+            'password_confirmation' => ['required', 'string'],
             'region' => ['nullable', 'string', 'max:180'],
             'business_id' => ['nullable', 'string', 'max:150'],
             'tax_id' => ['nullable', 'string', 'max:150'],
             'contact_name' => ['nullable', 'string', 'max:180'],
             'onboarding_date' => ['nullable', 'date_format:Y-m-d'],
-            'risk_level' => ['nullable', 'string', 'max:20'],
-            'rating' => ['nullable', 'numeric', 'min:0', 'max:5'],
+            'risk_level' => ['nullable', 'in:Low,Medium,High'],
+            'rating' => ['nullable', 'numeric', 'min:1', 'max:5'],
             'notes' => ['nullable', 'string', 'max:700'],
             'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
         ];

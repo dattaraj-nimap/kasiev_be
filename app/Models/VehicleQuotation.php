@@ -19,7 +19,7 @@ class VehicleQuotation extends Model
         'organisation_id', 'agency_id', 'created_by_user_id', 'decided_by_user_id', 'quote_number',
         'contract_reference', 'currency', 'contract_start_date', 'contract_end_date', 'valid_until',
         'subtotal', 'discount_amount', 'tax_rate', 'tax_amount', 'total_amount', 'notes', 'decision_note',
-        'status', 'sent_at', 'decided_at',
+        'status', 'sent_at', 'decided_at', 'name', 'validity', 'terms', 'attachment_path', 'attachment_name',
     ];
 
     /** @return array<string, string> */
@@ -36,6 +36,7 @@ class VehicleQuotation extends Model
             'total_amount' => 'decimal:2',
             'sent_at' => 'datetime',
             'decided_at' => 'datetime',
+            'terms' => 'array',
         ];
     }
 

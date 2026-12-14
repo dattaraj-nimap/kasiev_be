@@ -10,9 +10,11 @@ use App\Models\Application;
 use App\Models\Organisation;
 use App\Models\Role;
 use App\Models\User;
+use App\Support\SimplePdfDocument;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
@@ -26,6 +28,11 @@ class AgentApplicationController extends Controller
         $filters = $request->validate([
             'status' => ['sometimes', 'in:draft,review,approved,rejected'],
             'search' => ['sometimes', 'string', 'max:180'],
+            'region_id' => ['sometimes', 'integer', 'exists:regions,id'],
+            'region' => ['sometimes', 'string', 'max:180'],
+            'risk_level' => ['sometimes', 'in:Low,Medium,High'],
+            'date_from' => ['sometimes', 'date_format:Y-m-d'],
+            'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -33,6 +40,11 @@ class AgentApplicationController extends Controller
             ->where('organisation_id', $organisation->getKey())
             ->where('type', 'agent')
             ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when($filters['region_id'] ?? null, fn ($query, int $regionId) => $query->where('details->region_id', $regionId))
+            ->when($filters['region'] ?? null, fn ($query, string $region) => $query->where('details->region', $region))
+            ->when($filters['risk_level'] ?? null, fn ($query, string $riskLevel) => $query->where('details->risk_level', $riskLevel))
+            ->when($filters['date_from'] ?? null, fn ($query, string $date) => $query->whereDate('submitted_at', '>=', $date))
+            ->when($filters['date_to'] ?? null, fn ($query, string $date) => $query->whereDate('submitted_at', '<=', $date))
             ->when($filters['search'] ?? null, function ($query, string $search): void {
                 $query->where(function ($query) use ($search): void {
                     $query->where('details->name', 'like', "%{$search}%")
@@ -103,6 +115,26 @@ class AgentApplicationController extends Controller
         return new AgentApplicationResource($application);
     }
 
+    public function pdf(Application $application): Response
+    {
+        $this->ensureAgentApplicationBelongsToOrganisation($application);
+        $details = $application->details ?? [];
+
+        return SimplePdfDocument::download('agent-application-'.$application->getKey().'.pdf', [
+            'Agent application', 'Application ID: '.$application->getKey(), 'Status: '.$application->status,
+            'Name: '.($details['name'] ?? ''), 'Business type: '.($details['business_type'] ?? ''),
+            'Registration authority: '.($details['registration_authority'] ?? ''),
+            'Business ID: '.($details['business_id'] ?? ''), 'Tax ID: '.($details['tax_id'] ?? ''),
+            'Permit reference: '.($details['permit_reference'] ?? ''), 'Permit expiry: '.($details['permit_expiry'] ?? ''),
+            'License: '.($details['license'] ?? ''), 'Region: '.($details['region'] ?? ''),
+            'District: '.($details['district'] ?? ''), 'Ward: '.($details['ward'] ?? ''),
+            'Contact name: '.($details['contact_name'] ?? ''), 'Phone: '.($details['contact'] ?? ''),
+            'Email: '.($details['email'] ?? ''), 'Address: '.($details['address'] ?? ''),
+            'Onboarding date: '.($details['onboarding_date'] ?? ''), 'Risk: '.($details['risk_level'] ?? ''),
+            'Rating: '.($details['rating'] ?? ''), 'Notes: '.($details['notes'] ?? ''),
+        ]);
+    }
+
     public function approve(Request $request, Application $application): JsonResponse
     {
         $organisation = $this->organisation();
@@ -125,6 +157,14 @@ class AgentApplicationController extends Controller
                 'business_id' => $details['business_id'] ?? null,
                 'tax_id' => $details['tax_id'] ?? null,
                 'license_number' => $details['license'] ?? null,
+                'business_type' => $details['business_type'] ?? null,
+                'registration_authority' => $details['registration_authority'] ?? null,
+                'permit_reference' => $details['permit_reference'] ?? null,
+                'permit_expiry' => $details['permit_expiry'] ?? null,
+                'district' => $details['district'] ?? null,
+                'ward' => $details['ward'] ?? null,
+                'attachment_path' => $details['attachment_path'] ?? null,
+                'attachment_name' => $details['attachment_name'] ?? null,
                 'contact_name' => $details['contact_name'] ?? null,
                 'email' => $details['email'],
                 'phone' => $details['contact'] ?? null,

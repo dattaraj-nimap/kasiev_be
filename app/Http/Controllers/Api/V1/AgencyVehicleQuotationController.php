@@ -83,12 +83,24 @@ class AgencyVehicleQuotationController extends Controller
                 'initiated_by_user_id' => $request->user()->getAuthIdentifier(),
                 'completed_by_user_id' => $request->user()->getAuthIdentifier(),
                 'order_number' => 'SO-'.str_pad((string) $lockedQuotation->getKey(), 8, '0', STR_PAD_LEFT),
+                'name' => $lockedQuotation->name ? str_replace('Quote', 'Order', $lockedQuotation->name) : null,
+                'contract_reference' => $lockedQuotation->contract_reference,
+                'order_date' => today('Africa/Dar_es_Salaam'),
                 'currency' => $lockedQuotation->currency,
                 'total_amount' => $lockedQuotation->total_amount,
                 'status' => 'completed',
                 'initiated_at' => now(),
                 'completed_at' => now(),
             ]);
+
+            foreach ($items as $item) {
+                $salesOrder->items()->create([
+                    'name' => $item->name ?: $item->model,
+                    'model' => $item->model,
+                    'quantity' => $item->quantity,
+                    'unit_price' => $item->unit_price,
+                ]);
+            }
 
             foreach ($items as $item) {
                 foreach ($vehicles->where('reserved_for_quotation_item_id', $item->getKey()) as $vehicle) {
