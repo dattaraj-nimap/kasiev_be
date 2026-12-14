@@ -1,0 +1,1 @@
+<div class="app"><header><img class="brand" src="brand.webp" alt="Kasi EV, powered by ENERSCI Ltd"><strong id="role"></strong></header><main id="agent-main" tabindex="-1"></main><nav id="agent-nav" hidden></nav></div>

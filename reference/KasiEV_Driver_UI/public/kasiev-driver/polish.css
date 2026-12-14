@@ -1,0 +1,44 @@
+@font-face{font-family:"Kasi Noto Sans";src:url(fonts/noto-sans-Regular.woff) format("woff");font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:"Kasi Noto Sans";src:url(fonts/noto-sans-Bold.woff) format("woff");font-style:normal;font-weight:700;font-display:swap}
+:root{font-family:"Kasi Noto Sans","Aptos",system-ui,sans-serif;--ink:#142239;--muted:#526178;--line:#dfe6ef;--paper:#f5f7fb;--teal:#235c73;--mint:#bce3a1;--navy:#172640;--deep:#253954}
+body{background:#eaf0f8;color:var(--ink);text-rendering:optimizeLegibility}
+.app:not(.landing-mode){background:var(--paper);box-shadow:0 12px 48px #243a5e18}
+.app:not(.landing-mode)>header{border-color:var(--line);padding-block:9px;min-height:62px}
+.app:not(.landing-mode)>header .brand{height:45px;width:auto}
+.app:not(.landing-mode) main{padding-top:17px}
+.app h1,.app h2{font-weight:400;letter-spacing:-.045em}
+.card{border-color:var(--line);border-radius:15px;box-shadow:0 2px 10px #233a620a}
+.primary{background:#223b5b;color:white}
+.secondary,.tile{background:#eaf1fa;color:#284b79}
+.link,#role{color:#284b79}
+.primary,.secondary,nav button{transition:background-color .18s,color .18s}
+nav button[aria-current=page]{background:#e6effb;color:#284b79}
+.bar span{background:#356aa7}
+.app:not(.landing-mode) .hero{background:linear-gradient(120deg,#1b2d48,#34567a);border-radius:19px}
+.app:not(.landing-mode) .hero .primary{background:#dceafd;color:#173253}
+.amount,.value,.stats,.agent-entry{font-variant-numeric:tabular-nums}
+.app.auth-mode main{background:linear-gradient(110deg,#12243cdd,#253d578c),url(mobility.webp) center 54%/cover}
+.auth-mode main>.demo,.auth-mode main>.screen-in>.demo,.auth-mode .landing-back{color:#eff5ff}
+.auth-flow{background:#fcfdff;border:1px solid #ffffff72;border-radius:20px;overflow:hidden;box-shadow:0 12px 35px #0a172950;max-width:480px;margin-inline:auto}
+.app .auth-flow .login-hero,.app .auth-flow .agent-login{border-radius:0;margin:0;min-height:128px;padding:18px;background:linear-gradient(100deg,#12243ce8,#253d57ad),url(mobility.webp) center 55%/cover}
+.auth-flow .login-hero .brand{height:43px}
+.auth-flow .login-hero h1{margin-top:9px}
+.auth-flow>.card{border:0;box-shadow:none;padding:16px 18px;border-radius:0}
+.auth-flow .agent-roles{display:flex;gap:5px;margin:14px 14px 0;padding:4px;border:1px solid var(--line);border-radius:12px;background:#f0f4fa}
+.auth-flow .agent-roles button{flex:1;min-width:0;min-height:44px;padding:6px 4px;font-size:.76rem;line-height:1.25;background:transparent;color:#425573}
+.auth-flow .agent-roles button[aria-pressed=true]{background:#e0ebf9;color:#274975;box-shadow:0 1px 4px #24426b22}
+.auth-flow .demo-account{background:#edf3fb;color:#354d70}
+.landing-mode>header,.landing-mode .landing-nav{background:#162942}
+.landing-mode .landing{background:#172942}
+.landing-mode .landing-hero::after{background:linear-gradient(90deg,#121f36 16%,#172942 38%,#192d489f 70%,#192d4833),linear-gradient(0deg,#15274080,transparent 60%)}
+.landing-mode .hero-copy h1 em,.landing-mode .landing-kicker{color:#d1e5fc}
+.landing-mode .hero-copy p,.landing-mode .hero-meta,.landing-mode .showcase-note,.landing-mode .landing-foot{color:#e0e8f5}
+.landing-mode .features button,.landing-mode .landing-outline{background:#203b5c;border-color:#7793b1;color:#f2f7ff}
+.landing-mode .features button[aria-pressed=true],.landing-mode .launch{background:#e9f2ff;border-color:#e9f2ff;color:#173253}
+.landing-mode .phone-preview{background:#203b5c;border-color:#7594b9}
+.landing-mode .step-icon{color:#d6e9ff;background:#284868}
+.app-splash{position:fixed;inset:0;display:grid;place-items:center;z-index:99;background:radial-gradient(ellipse,#f7fbff,#e3edf9);pointer-events:none;animation:kasi-launch .8s ease-out both}
+.app-splash img{width:min(180px,53vw);border-radius:12px}
+@keyframes kasi-launch{0%,63%{opacity:1}100%{opacity:0}}
+@media(max-width:760px){.landing-mode .landing-hero::after{background:linear-gradient(0deg,#172942 0%,#172942ed 46%,#192d4850 100%)}}
+@media(prefers-reduced-motion:reduce){.app-splash{display:none}*,*::before,*::after{transition:none!important}}

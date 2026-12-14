@@ -1,0 +1,47 @@
+@font-face{font-family:"Kasi Noto Sans";src:url(fonts/noto-sans-Regular.woff) format("woff");font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:"Kasi Noto Sans";src:url(fonts/noto-sans-Bold.woff) format("woff");font-style:normal;font-weight:700;font-display:swap}
+:root{font-family:"Kasi Noto Sans","Aptos",system-ui,sans-serif}
+.public-home .pitch h1,.public-home .section h2,.access-card h1,.access-story h2,.content h1,.content .banner h2{font-weight:400;letter-spacing:-.045em}
+.site-top{border-bottom:1px solid #e7edf5}
+.public-home .public-hero{position:relative;isolation:isolate;overflow:hidden;background:#162b47;border:0}
+.mobility-photo{position:absolute;inset:0 0 0 auto;width:64%;z-index:-2}
+.mobility-photo img{width:100%;height:100%;display:block;object-fit:cover;object-position:center 61%}
+.public-hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#121f36 18%,#172942 36%,#192d48a0 59%,#192d4805 86%),linear-gradient(0deg,#10203877,transparent 42%)}
+.public-home .hero{display:flex;min-height:clamp(450px,61vw,660px);padding:clamp(32px,7vw,100px) 4vw;border:0;background:transparent;box-shadow:none}
+.public-home .pitch{max-width:min(690px,65%)}
+.public-home .pitch .eyebrow{color:#d2e4fa}
+.public-home .pitch h1{color:#fff;font-size:clamp(2.85rem,6.3vw,6.2rem);line-height:1.02}
+.public-home .pitch h1 em{color:#d1e5fc}
+.public-home .pitch p{color:#e0e8f5;max-width:445px}
+.public-home .pitch .mint{background:#f7faff;color:#173253;border-color:#f7faff}
+.public-home .pitch .ghost{background:#1a3155aa;color:#fff;border-color:#a8b9d1}
+.public-home .pitch .row{gap:8px}
+.public-home .strip{border-top:1px solid #e2e9f2}
+.public-home .section{padding-block:clamp(32px,5vw,64px)}
+.public-home .cards .card,.public-home .cards .panel{box-shadow:none}
+.public-home .home-fleet .product-stage{background:#294463;border-color:#506987}
+.public-home .home-fleet .product-window{color:var(--ink)}
+.public-home .home-fleet .product-cover{display:none}
+.public-home .home-fleet .product-body h2{font-size:1.2rem}
+.access-page{position:relative;isolation:isolate;display:grid;align-content:center;background:#172640;min-height:calc(100vh - 75px)}
+.access-page::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(105deg,#12243cd9,#253d57aa 54%,#101f3680),url(hero.webp) center 48%/cover}
+.access-shell{width:100%;background:#1528428a;border-color:#ffffff52;backdrop-filter:blur(8px);box-shadow:0 24px 64px #0a17295c}
+.access-story{background:linear-gradient(0deg,#1021388c,transparent);min-height:0}
+.access-card{background:#fcfdff}
+.access-links{width:100%;background:#152742a8;border:1px solid #ffffff3b;border-radius:12px;padding:8px 12px}
+.access-links button{color:#f0f6ff}
+.layout{grid-template-columns:220px minmax(0,1fr)}
+.side{padding-inline:12px}
+.side button{font-weight:400;line-height:1.28;padding-block:7px}
+.side button.active,.side summary{font-weight:700}
+.content{max-width:1536px;margin-inline:auto;padding-inline:clamp(13px,2vw,30px)}
+.content .section-banner{margin-bottom:16px}
+.content .section-banner h1{font-size:clamp(1.5rem,2.8vw,2.4rem);line-height:1.15}
+.content .panel h3,.content .card h3{font-size:.98rem;line-height:1.35}
+.content .metricline,.content table,.content .kpis{font-variant-numeric:tabular-nums}
+.content table th{background:#f1f5fa;color:#43546b}
+.content .panel,.content .help,.content .kpi{box-shadow:0 3px 12px #24447008}
+.dashboard-content .dashboardcharts{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr)}
+.dashboard-content .mini-chart i{border-radius:3px 3px 0 0}
+@media(max-width:1120px){.layout{grid-template-columns:187px minmax(0,1fr)}.dashboard-content .dashboardcharts{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){.layout{display:block}.dashboard-content .dashboardcharts{grid-template-columns:minmax(0,1fr)}.mobility-photo{inset:0;width:100%}.public-hero::after{background:linear-gradient(0deg,#12213a 1%,#172942d9 40%,#192d4810 100%)}.public-home .hero{align-items:flex-end;min-height:490px}.public-home .pitch{max-width:100%}.public-home .pitch h1{font-size:clamp(2.2rem,10vw,4rem)}.access-page::before{background-position:62% 50%}.access-story{min-height:145px}}

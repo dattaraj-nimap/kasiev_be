@@ -1,0 +1,1975 @@
+{
+  "modules": {
+    "agents": {
+      "g": "commercial",
+      "icon": "◎",
+      "title": [
+        "Maombi ya mawakala",
+        "Agent applications",
+        "Demandes agents"
+      ],
+      "prefix": "AGT",
+      "fields": [
+        "name",
+        "region",
+        "contact",
+        "email",
+        "address",
+        "license",
+        "notes",
+        "attachment",
+        "businessId",
+        "taxId",
+        "contactName",
+        "onboardingDate",
+        "risk",
+        "rating"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "approved"
+      ]
+    },
+    "vehicles": {
+      "g": "commercial",
+      "icon": "◈",
+      "title": [
+        "Orodha ya magari",
+        "Vehicle inventory",
+        "Inventaire des véhicules"
+      ],
+      "prefix": "EV",
+      "fields": [
+        "name",
+        "region",
+        "plate",
+        "vin",
+        "model",
+        "battery",
+        "odometer",
+        "amount",
+        "notes",
+        "attachment",
+        "manufacturer",
+        "year",
+        "motor",
+        "serial",
+        "color",
+        "payload",
+        "warranty",
+        "supplier",
+        "condition"
+      ],
+      "flow": [
+        "ready",
+        "reserved",
+        "complete"
+      ]
+    },
+    "quotes": {
+      "g": "commercial",
+      "icon": "▤",
+      "title": [
+        "Nukuu",
+        "Quotations",
+        "Devis"
+      ],
+      "prefix": "QTE",
+      "fields": [
+        "name",
+        "agentRef",
+        "vehicleRef",
+        "amount",
+        "date",
+        "due",
+        "notes",
+        "attachment",
+        "quantity",
+        "taxRate",
+        "discount",
+        "validity"
+      ],
+      "flow": [
+        "draft",
+        "sent",
+        "approved"
+      ]
+    },
+    "sales": {
+      "g": "commercial",
+      "icon": "▣",
+      "title": [
+        "Mauzo na ankara",
+        "Sales and invoices",
+        "Ventes et factures"
+      ],
+      "prefix": "INV",
+      "fields": [
+        "name",
+        "quoteRef",
+        "agentRef",
+        "vehicleRef",
+        "amount",
+        "date",
+        "due",
+        "notes",
+        "attachment",
+        "quantity",
+        "taxRate",
+        "discount",
+        "deliveryDate",
+        "method"
+      ],
+      "flow": [
+        "draft",
+        "sent",
+        "paid",
+        "complete"
+      ]
+    },
+    "drivers": {
+      "g": "leases",
+      "icon": "♙",
+      "title": [
+        "Madereva na uhakiki",
+        "Drivers and verification",
+        "Conducteurs et vérification"
+      ],
+      "prefix": "DRV",
+      "fields": [
+        "name",
+        "region",
+        "contact",
+        "email",
+        "license",
+        "address",
+        "notes",
+        "attachment",
+        "dob",
+        "gender",
+        "emergencyContact",
+        "drivingSince",
+        "licenseExpiry",
+        "verification",
+        "risk",
+        "agentCode"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "approved"
+      ]
+    },
+    "agreements": {
+      "g": "leases",
+      "icon": "▧",
+      "title": [
+        "Mikataba ya kukodisha",
+        "Lease agreements",
+        "Contrats de location"
+      ],
+      "prefix": "LSE",
+      "fields": [
+        "name",
+        "agentRef",
+        "vehicleRef",
+        "driverRef",
+        "deposit",
+        "term",
+        "installment",
+        "amount",
+        "date",
+        "due",
+        "notes",
+        "attachment",
+        "frequency",
+        "graceDays",
+        "startDate",
+        "signedDate",
+        "method",
+        "plan",
+        "rationale"
+      ],
+      "flow": [
+        "draft",
+        "approved",
+        "active",
+        "complete"
+      ]
+    },
+    "handovers": {
+      "g": "leases",
+      "icon": "⇄",
+      "title": [
+        "Makabidhiano",
+        "Vehicle handovers",
+        "Remises de véhicules"
+      ],
+      "prefix": "HDO",
+      "fields": [
+        "name",
+        "leaseRef",
+        "vehicleRef",
+        "driverRef",
+        "odometer",
+        "battery",
+        "date",
+        "notes",
+        "attachment",
+        "site",
+        "condition",
+        "keys",
+        "charger",
+        "checklist",
+        "receiver"
+      ],
+      "flow": [
+        "draft",
+        "ready",
+        "complete"
+      ]
+    },
+    "installments": {
+      "g": "finance",
+      "icon": "◷",
+      "title": [
+        "Ratiba ya awamu",
+        "Instalment schedule",
+        "Échéancier"
+      ],
+      "prefix": "DUE",
+      "fields": [
+        "name",
+        "leaseRef",
+        "amount",
+        "due",
+        "notes",
+        "sequence",
+        "expectedDate"
+      ],
+      "flow": [
+        "open",
+        "overdue",
+        "paid"
+      ]
+    },
+    "payments": {
+      "g": "finance",
+      "icon": "▰",
+      "title": [
+        "Malipo na risiti",
+        "Payments and receipts",
+        "Paiements et reçus"
+      ],
+      "prefix": "PAY",
+      "fields": [
+        "name",
+        "leaseRef",
+        "saleRef",
+        "amount",
+        "channel",
+        "reference",
+        "date",
+        "notes",
+        "attachment",
+        "method",
+        "payer",
+        "settledDate",
+        "currency"
+      ],
+      "flow": [
+        "received",
+        "paid"
+      ]
+    },
+    "reconciliation": {
+      "g": "finance",
+      "icon": "≋",
+      "title": [
+        "Ulinganishaji wa malipo",
+        "Reconciliation",
+        "Rapprochement"
+      ],
+      "prefix": "REC",
+      "fields": [
+        "name",
+        "paymentRef",
+        "amount",
+        "channel",
+        "reference",
+        "date",
+        "notes",
+        "attachment",
+        "statement",
+        "settlementDate",
+        "fee",
+        "variance",
+        "method"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "matched"
+      ]
+    },
+    "arrears": {
+      "g": "finance",
+      "icon": "⚑",
+      "title": [
+        "Madeni yaliyochelewa",
+        "Arrears and recovery",
+        "Impayés et recouvrement"
+      ],
+      "prefix": "ARR",
+      "fields": [
+        "name",
+        "leaseRef",
+        "amount",
+        "due",
+        "contact",
+        "notes",
+        "attachment",
+        "priority",
+        "reminder",
+        "nextContact",
+        "reason"
+      ],
+      "flow": [
+        "open",
+        "assigned",
+        "complete"
+      ]
+    },
+    "clearance": {
+      "g": "leases",
+      "icon": "✓",
+      "title": [
+        "Kufunga na kuhamisha umiliki",
+        "Clearance and ownership",
+        "Clôture et transfert"
+      ],
+      "prefix": "OWN",
+      "fields": [
+        "name",
+        "leaseRef",
+        "vehicleRef",
+        "driverRef",
+        "amount",
+        "date",
+        "notes",
+        "attachment",
+        "certificate",
+        "transferDate",
+        "authority",
+        "checklist"
+      ],
+      "flow": [
+        "review",
+        "approved",
+        "complete"
+      ]
+    },
+    "tracking": {
+      "g": "fleet",
+      "icon": "⌖",
+      "title": [
+        "Ramani ya magari",
+        "Fleet map",
+        "Carte de la flotte"
+      ],
+      "prefix": "GPS",
+      "fields": [
+        "name",
+        "vehicleRef",
+        "region",
+        "imei",
+        "latitude",
+        "longitude",
+        "battery",
+        "odometer",
+        "date",
+        "notes",
+        "ignition",
+        "speed",
+        "signal",
+        "firmware",
+        "deviceVoltage",
+        "lastSeen"
+      ],
+      "flow": [
+        "offline",
+        "active"
+      ]
+    },
+    "geofences": {
+      "g": "fleet",
+      "icon": "◉",
+      "title": [
+        "Mipaka ya eneo",
+        "Geofences",
+        "Géorepérage"
+      ],
+      "prefix": "GEO",
+      "fields": [
+        "name",
+        "region",
+        "latitude",
+        "longitude",
+        "radius",
+        "notes",
+        "zone",
+        "priority",
+        "reason",
+        "escalation",
+        "response"
+      ],
+      "flow": [
+        "draft",
+        "active"
+      ]
+    },
+    "alerts": {
+      "g": "fleet",
+      "icon": "⚑",
+      "title": [
+        "Arifa za magari",
+        "Fleet alerts",
+        "Alertes de flotte"
+      ],
+      "prefix": "ALT",
+      "fields": [
+        "name",
+        "vehicleRef",
+        "category",
+        "date",
+        "notes",
+        "severity",
+        "reason",
+        "deviceVoltage",
+        "lastSeen",
+        "escalation",
+        "response"
+      ],
+      "flow": [
+        "open",
+        "assigned",
+        "complete"
+      ]
+    },
+    "service": {
+      "g": "fleet",
+      "icon": "⚙",
+      "title": [
+        "Matengenezo",
+        "Maintenance",
+        "Maintenance"
+      ],
+      "prefix": "SVC",
+      "fields": [
+        "name",
+        "vehicleRef",
+        "category",
+        "odometer",
+        "amount",
+        "due",
+        "notes",
+        "attachment",
+        "priority",
+        "vendor",
+        "workOrder",
+        "warranty",
+        "nextService",
+        "workshop"
+      ],
+      "flow": [
+        "open",
+        "assigned",
+        "complete"
+      ]
+    },
+    "support": {
+      "g": "admin",
+      "icon": "◌",
+      "title": [
+        "Tiketi za msaada",
+        "Support tickets",
+        "Tickets d’assistance"
+      ],
+      "prefix": "SUP",
+      "fields": [
+        "name",
+        "category",
+        "contact",
+        "due",
+        "notes",
+        "attachment",
+        "priority",
+        "source",
+        "assignee",
+        "response",
+        "resolvedDate"
+      ],
+      "flow": [
+        "open",
+        "assigned",
+        "complete"
+      ]
+    },
+    "masters": {
+      "g": "admin",
+      "icon": "▤",
+      "title": [
+        "Data za msingi",
+        "Master data",
+        "Référentiels"
+      ],
+      "prefix": "MST",
+      "fields": [
+        "name",
+        "category",
+        "value",
+        "region",
+        "notes",
+        "code",
+        "effectiveDate",
+        "description",
+        "enabled"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "active"
+      ]
+    },
+    "users": {
+      "g": "admin",
+      "icon": "♙",
+      "title": [
+        "Watumiaji",
+        "Users",
+        "Utilisateurs"
+      ],
+      "prefix": "USR",
+      "fields": [
+        "name",
+        "email",
+        "role",
+        "region",
+        "contact",
+        "notes",
+        "firstName",
+        "lastName",
+        "employeeId",
+        "organization",
+        "department",
+        "jobTitle",
+        "branch",
+        "manager",
+        "timezone",
+        "preferredLanguage",
+        "mfa",
+        "lastLogin",
+        "locked",
+        "startDate"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "active"
+      ]
+    },
+    "audit": {
+      "g": "admin",
+      "icon": "≡",
+      "title": [
+        "Kumbukumbu za ukaguzi",
+        "Audit trail",
+        "Journal d’audit"
+      ],
+      "prefix": "AUD",
+      "fields": [
+        "name",
+        "role",
+        "reference",
+        "date",
+        "notes",
+        "action",
+        "actor",
+        "entity",
+        "before",
+        "after"
+      ],
+      "flow": [
+        "complete"
+      ]
+    },
+    "insurance": {
+      "g": "fleet",
+      "icon": "◇",
+      "title": [
+        "Bima ya magari",
+        "Vehicle insurance",
+        "Assurance des véhicules"
+      ],
+      "prefix": "INS",
+      "fields": [
+        "name",
+        "vehicleRef",
+        "policy",
+        "insurer",
+        "date",
+        "due",
+        "notes",
+        "attachment"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "active"
+      ]
+    },
+    "mileage": {
+      "g": "fleet",
+      "icon": "↗",
+      "title": [
+        "Kilomita na makadirio ya CO₂",
+        "Mileage and CO₂ estimates",
+        "Kilométrage et estimations CO₂"
+      ],
+      "prefix": "MIL",
+      "fields": [
+        "name",
+        "vehicleRef",
+        "date",
+        "kilometres",
+        "sourceType",
+        "factor",
+        "notes",
+        "attachment"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "approved"
+      ]
+    },
+    "battery": {
+      "g": "fleet",
+      "icon": "▰",
+      "title": [
+        "Betri na historia ya chaji",
+        "Battery and charging history",
+        "Batterie et historique de charge"
+      ],
+      "prefix": "BMS",
+      "fields": [
+        "name",
+        "vehicleRef",
+        "date",
+        "soh",
+        "soc",
+        "voltage",
+        "temperature",
+        "cycles",
+        "energy",
+        "provider",
+        "notes"
+      ],
+      "flow": [
+        "open",
+        "complete"
+      ]
+    },
+    "devices": {
+      "g": "fleet",
+      "icon": "⌖",
+      "title": [
+        "Usajili na majaribio ya GPS",
+        "GPS device registration and tests",
+        "Enregistrement et tests GPS"
+      ],
+      "prefix": "DEV",
+      "fields": [
+        "name",
+        "vehicleRef",
+        "imei",
+        "tracker",
+        "provider",
+        "date",
+        "acceptance",
+        "notes",
+        "attachment"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "active"
+      ]
+    },
+    "contracts": {
+      "g": "leases",
+      "icon": "▧",
+      "title": [
+        "Mikataba ya ENERSCI na wakala",
+        "ENERSCI–Agent contracts",
+        "Contrats ENERSCI–agent"
+      ],
+      "prefix": "CTR",
+      "fields": [
+        "name",
+        "agentRef",
+        "version",
+        "date",
+        "due",
+        "notes",
+        "attachment"
+      ],
+      "flow": [
+        "draft",
+        "review",
+        "approved"
+      ]
+    }
+  },
+  "roles": {
+    "admin": {
+      "title": [
+        "Msimamizi mkuu",
+        "Super Admin",
+        "Super administrateur"
+      ],
+      "read": [
+        "agents",
+        "vehicles",
+        "quotes",
+        "sales",
+        "drivers",
+        "agreements",
+        "handovers",
+        "installments",
+        "payments",
+        "reconciliation",
+        "arrears",
+        "clearance",
+        "tracking",
+        "geofences",
+        "alerts",
+        "service",
+        "support",
+        "masters",
+        "users",
+        "audit",
+        "insurance",
+        "mileage",
+        "battery",
+        "devices",
+        "contracts"
+      ],
+      "write": [
+        "agents",
+        "vehicles",
+        "quotes",
+        "sales",
+        "drivers",
+        "agreements",
+        "handovers",
+        "installments",
+        "payments",
+        "reconciliation",
+        "arrears",
+        "clearance",
+        "tracking",
+        "geofences",
+        "alerts",
+        "service",
+        "support",
+        "masters",
+        "users",
+        "insurance",
+        "mileage",
+        "battery",
+        "devices",
+        "contracts"
+      ]
+    },
+    "management": {
+      "title": [
+        "Uongozi wa ENERSCI",
+        "ENERSCI Management",
+        "Direction ENERSCI"
+      ],
+      "read": [
+        "agents",
+        "vehicles",
+        "quotes",
+        "sales",
+        "drivers",
+        "agreements",
+        "handovers",
+        "installments",
+        "payments",
+        "reconciliation",
+        "arrears",
+        "clearance",
+        "tracking",
+        "geofences",
+        "alerts",
+        "service",
+        "support",
+        "audit",
+        "insurance",
+        "mileage",
+        "battery",
+        "devices",
+        "contracts"
+      ],
+      "write": []
+    },
+    "commercial": {
+      "title": [
+        "Afisa wa mauzo",
+        "Sales Officer",
+        "Agent commercial"
+      ],
+      "read": [
+        "agents",
+        "vehicles",
+        "quotes",
+        "sales",
+        "support"
+      ],
+      "write": [
+        "agents",
+        "vehicles",
+        "quotes",
+        "sales",
+        "support"
+      ]
+    },
+    "reviewer": {
+      "title": [
+        "Afisa wa uhakiki",
+        "Verification Officer",
+        "Agent de vérification"
+      ],
+      "read": [
+        "agents",
+        "vehicles",
+        "sales",
+        "drivers",
+        "agreements",
+        "handovers",
+        "clearance",
+        "support"
+      ],
+      "write": [
+        "agents",
+        "drivers",
+        "agreements",
+        "clearance"
+      ]
+    },
+    "finance": {
+      "title": [
+        "Afisa wa fedha",
+        "Finance Officer",
+        "Agent financier"
+      ],
+      "read": [
+        "agents",
+        "sales",
+        "agreements",
+        "installments",
+        "payments",
+        "reconciliation",
+        "arrears",
+        "clearance",
+        "support"
+      ],
+      "write": [
+        "sales",
+        "installments",
+        "payments",
+        "reconciliation",
+        "arrears",
+        "clearance"
+      ]
+    },
+    "fleet": {
+      "title": [
+        "Msimamizi wa magari",
+        "Fleet Supervisor",
+        "Superviseur de flotte"
+      ],
+      "read": [
+        "vehicles",
+        "drivers",
+        "agreements",
+        "handovers",
+        "tracking",
+        "geofences",
+        "alerts",
+        "service",
+        "support",
+        "insurance",
+        "mileage",
+        "battery",
+        "devices"
+      ],
+      "write": [
+        "vehicles",
+        "handovers",
+        "tracking",
+        "geofences",
+        "alerts",
+        "service",
+        "insurance",
+        "mileage",
+        "battery",
+        "devices"
+      ]
+    },
+    "support": {
+      "title": [
+        "Afisa wa msaada",
+        "Support Officer",
+        "Agent d’assistance"
+      ],
+      "read": [
+        "support",
+        "alerts"
+      ],
+      "write": [
+        "support"
+      ]
+    },
+    "auditor": {
+      "title": [
+        "Mkaguzi",
+        "Auditor",
+        "Auditeur"
+      ],
+      "read": [
+        "audit",
+        "sales",
+        "agreements",
+        "payments",
+        "reconciliation",
+        "clearance"
+      ],
+      "write": []
+    },
+    "agent": {
+      "title": [
+        "Mkurugenzi / Meneja wa wakala",
+        "Agent Director / Manager",
+        "Directeur / gérant de l’agence"
+      ],
+      "read": [
+        "agents",
+        "vehicles",
+        "quotes",
+        "sales",
+        "drivers",
+        "agreements",
+        "handovers",
+        "installments",
+        "payments",
+        "arrears",
+        "clearance",
+        "support",
+        "tracking",
+        "geofences",
+        "alerts",
+        "service",
+        "insurance",
+        "mileage",
+        "battery",
+        "contracts"
+      ],
+      "write": [
+        "drivers",
+        "agreements",
+        "handovers",
+        "support",
+        "service",
+        "insurance",
+        "mileage"
+      ]
+    },
+    "driver": {
+      "title": [
+        "Dereva",
+        "Driver",
+        "Conducteur"
+      ],
+      "read": [
+        "vehicles",
+        "agreements",
+        "handovers",
+        "installments",
+        "payments",
+        "clearance",
+        "support",
+        "battery",
+        "alerts",
+        "mileage"
+      ],
+      "write": [
+        "payments",
+        "support",
+        "mileage"
+      ]
+    }
+  },
+  "F": {
+    "name": [
+      "Jina",
+      "Name",
+      "Nom"
+    ],
+    "region": [
+      "Mkoa",
+      "Region",
+      "Région"
+    ],
+    "contact": [
+      "Mawasiliano",
+      "Contact",
+      "Contact"
+    ],
+    "address": [
+      "Anwani",
+      "Address",
+      "Adresse"
+    ],
+    "email": [
+      "Barua pepe",
+      "Email",
+      "Courriel"
+    ],
+    "license": [
+      "Leseni / Kitambulisho",
+      "Licence / ID",
+      "Permis / ID"
+    ],
+    "plate": [
+      "Namba ya usajili",
+      "Registration plate",
+      "Immatriculation"
+    ],
+    "vin": [
+      "Namba ya chasi",
+      "Chassis / VIN",
+      "Châssis / VIN"
+    ],
+    "model": [
+      "Aina ya gari",
+      "Vehicle model",
+      "Modèle du véhicule"
+    ],
+    "battery": [
+      "Betri (%)",
+      "Battery (%)",
+      "Batterie (%)"
+    ],
+    "odometer": [
+      "Kilomita",
+      "Odometer (km)",
+      "Compteur (km)"
+    ],
+    "amount": [
+      "Kiasi (TZS)",
+      "Amount (TZS)",
+      "Montant (TZS)"
+    ],
+    "deposit": [
+      "Amana (TZS)",
+      "Deposit (TZS)",
+      "Acompte (TZS)"
+    ],
+    "term": [
+      "Muda (miezi)",
+      "Term (months)",
+      "Durée (mois)"
+    ],
+    "installment": [
+      "Awamu (TZS)",
+      "Instalment (TZS)",
+      "Échéance (TZS)"
+    ],
+    "channel": [
+      "Njia ya malipo",
+      "Payment channel",
+      "Moyen de paiement"
+    ],
+    "reference": [
+      "Kumbukumbu ya nje",
+      "External reference",
+      "Référence externe"
+    ],
+    "date": [
+      "Tarehe",
+      "Date",
+      "Date"
+    ],
+    "notes": [
+      "Maelezo / Sababu",
+      "Notes / Reason",
+      "Notes / Motif"
+    ],
+    "attachment": [
+      "Kiambatisho",
+      "Attachment",
+      "Pièce jointe"
+    ],
+    "agentRef": [
+      "Ombi la wakala",
+      "Agent application",
+      "Demande agent"
+    ],
+    "vehicleRef": [
+      "Gari",
+      "Vehicle",
+      "Véhicule"
+    ],
+    "quoteRef": [
+      "Nukuu",
+      "Quotation",
+      "Devis"
+    ],
+    "saleRef": [
+      "Ankara ya mauzo",
+      "Sales invoice",
+      "Facture de vente"
+    ],
+    "driverRef": [
+      "Dereva",
+      "Driver",
+      "Conducteur"
+    ],
+    "leaseRef": [
+      "Mkataba",
+      "Lease agreement",
+      "Contrat de location"
+    ],
+    "paymentRef": [
+      "Malipo",
+      "Payment",
+      "Paiement"
+    ],
+    "latitude": [
+      "Latitudo",
+      "Latitude",
+      "Latitude"
+    ],
+    "longitude": [
+      "Longitudo",
+      "Longitude",
+      "Longitude"
+    ],
+    "imei": [
+      "Utambulisho wa kifaa",
+      "Tracker IMEI",
+      "IMEI du traceur"
+    ],
+    "radius": [
+      "Umbali (m)",
+      "Radius (m)",
+      "Rayon (m)"
+    ],
+    "category": [
+      "Aina",
+      "Category",
+      "Catégorie"
+    ],
+    "due": [
+      "Tarehe ya mwisho",
+      "Due date",
+      "Date limite"
+    ],
+    "role": [
+      "Jukumu",
+      "Role",
+      "Rôle"
+    ],
+    "value": [
+      "Thamani",
+      "Value",
+      "Valeur"
+    ],
+    "businessId": [
+      "Namba ya usajili",
+      "Business registration",
+      "Immatriculation"
+    ],
+    "taxId": [
+      "Namba ya kodi",
+      "Tax ID",
+      "Identifiant fiscal"
+    ],
+    "contactName": [
+      "Mtu wa mawasiliano",
+      "Contact person",
+      "Contact"
+    ],
+    "onboardingDate": [
+      "Tarehe ya usajili",
+      "Onboarding date",
+      "Date d’inscription"
+    ],
+    "risk": [
+      "Hatari",
+      "Risk",
+      "Risque"
+    ],
+    "rating": [
+      "Alama",
+      "Rating",
+      "Note"
+    ],
+    "manufacturer": [
+      "Mtengenezaji",
+      "Manufacturer",
+      "Constructeur"
+    ],
+    "year": [
+      "Mwaka",
+      "Model year",
+      "Année modèle"
+    ],
+    "motor": [
+      "Injini (kW)",
+      "Motor (kW)",
+      "Moteur (kW)"
+    ],
+    "serial": [
+      "Namba ya betri",
+      "Battery serial",
+      "N° de batterie"
+    ],
+    "color": [
+      "Rangi",
+      "Colour",
+      "Couleur"
+    ],
+    "payload": [
+      "Mzigo (kg)",
+      "Payload (kg)",
+      "Charge (kg)"
+    ],
+    "warranty": [
+      "Mwisho wa dhamana",
+      "Warranty expiry",
+      "Fin de garantie"
+    ],
+    "supplier": [
+      "Msambazaji",
+      "Supplier",
+      "Fournisseur"
+    ],
+    "condition": [
+      "Hali ya gari",
+      "Vehicle condition",
+      "État du véhicule"
+    ],
+    "quantity": [
+      "Idadi",
+      "Quantity",
+      "Quantité"
+    ],
+    "taxRate": [
+      "Kodi (%)",
+      "Tax (%)",
+      "Taxe (%)"
+    ],
+    "discount": [
+      "Punguzo (TZS)",
+      "Discount (TZS)",
+      "Remise (TZS)"
+    ],
+    "validity": [
+      "Uhalali (siku)",
+      "Validity (days)",
+      "Validité (jours)"
+    ],
+    "deliveryDate": [
+      "Tarehe ya kuwasilisha",
+      "Delivery date",
+      "Date de livraison"
+    ],
+    "method": [
+      "Njia",
+      "Method",
+      "Méthode"
+    ],
+    "dob": [
+      "Tarehe ya kuzaliwa",
+      "Date of birth",
+      "Date de naissance"
+    ],
+    "gender": [
+      "Jinsia",
+      "Gender",
+      "Genre"
+    ],
+    "emergencyContact": [
+      "Mawasiliano ya dharura",
+      "Emergency contact",
+      "Contact d’urgence"
+    ],
+    "drivingSince": [
+      "Dereva tangu",
+      "Driving since",
+      "Conduit depuis"
+    ],
+    "licenseExpiry": [
+      "Mwisho wa leseni",
+      "Licence expiry",
+      "Expiration du permis"
+    ],
+    "verification": [
+      "Matokeo ya uhakiki",
+      "Verification result",
+      "Résultat de vérification"
+    ],
+    "frequency": [
+      "Marudio",
+      "Frequency",
+      "Fréquence"
+    ],
+    "graceDays": [
+      "Siku za nyongeza",
+      "Grace days",
+      "Délai de grâce"
+    ],
+    "startDate": [
+      "Tarehe ya kuanza",
+      "Start date",
+      "Date de début"
+    ],
+    "signedDate": [
+      "Tarehe ya kusaini",
+      "Signature date",
+      "Date de signature"
+    ],
+    "site": [
+      "Eneo",
+      "Site",
+      "Site"
+    ],
+    "keys": [
+      "Funguo",
+      "Keys issued",
+      "Clés remises"
+    ],
+    "charger": [
+      "Chaja",
+      "Charger serial",
+      "N° de chargeur"
+    ],
+    "checklist": [
+      "Orodha ya ukaguzi",
+      "Checklist",
+      "Liste de contrôle"
+    ],
+    "receiver": [
+      "Mpokeaji",
+      "Recipient",
+      "Destinataire"
+    ],
+    "sequence": [
+      "Awamu ya",
+      "Instalment number",
+      "N° d’échéance"
+    ],
+    "expectedDate": [
+      "Tarehe inayotarajiwa",
+      "Expected date",
+      "Date prévue"
+    ],
+    "payer": [
+      "Mlipaji",
+      "Payer",
+      "Payeur"
+    ],
+    "settledDate": [
+      "Tarehe ya kulipwa",
+      "Paid date",
+      "Date du paiement"
+    ],
+    "currency": [
+      "Sarafu",
+      "Currency",
+      "Devise"
+    ],
+    "statement": [
+      "Taarifa ya benki",
+      "Statement reference",
+      "Référence du relevé"
+    ],
+    "settlementDate": [
+      "Tarehe ya malipo",
+      "Settlement date",
+      "Date de règlement"
+    ],
+    "fee": [
+      "Ada (TZS)",
+      "Fee (TZS)",
+      "Frais (TZS)"
+    ],
+    "variance": [
+      "Tofauti (TZS)",
+      "Variance (TZS)",
+      "Écart (TZS)"
+    ],
+    "priority": [
+      "Kipaumbele",
+      "Priority",
+      "Priorité"
+    ],
+    "reminder": [
+      "Kikumbusho",
+      "Reminder channel",
+      "Canal de rappel"
+    ],
+    "nextContact": [
+      "Tarehe ya mawasiliano",
+      "Next contact",
+      "Prochain contact"
+    ],
+    "reason": [
+      "Sababu",
+      "Reason",
+      "Motif"
+    ],
+    "certificate": [
+      "Hati",
+      "Certificate reference",
+      "Référence du certificat"
+    ],
+    "transferDate": [
+      "Tarehe ya uhamisho",
+      "Transfer date",
+      "Date du transfert"
+    ],
+    "authority": [
+      "Mamlaka",
+      "Issuing authority",
+      "Autorité"
+    ],
+    "ignition": [
+      "Hali ya kuwasha",
+      "Ignition state",
+      "État du contact"
+    ],
+    "speed": [
+      "Kasi (km/h)",
+      "Speed (km/h)",
+      "Vitesse (km/h)"
+    ],
+    "signal": [
+      "Mawimbi (dBm)",
+      "Signal (dBm)",
+      "Signal (dBm)"
+    ],
+    "firmware": [
+      "Toleo la kifaa",
+      "Device firmware",
+      "Micrologiciel"
+    ],
+    "deviceVoltage": [
+      "Volti za kifaa",
+      "Device voltage (V)",
+      "Tension (V)"
+    ],
+    "lastSeen": [
+      "Iliwasiliana mwisho",
+      "Last seen",
+      "Dernier signal"
+    ],
+    "zone": [
+      "Aina ya eneo",
+      "Zone type",
+      "Type de zone"
+    ],
+    "escalation": [
+      "Mhusika",
+      "Escalation owner",
+      "Responsable"
+    ],
+    "response": [
+      "Hatua ya kuchukua",
+      "Response",
+      "Réponse"
+    ],
+    "severity": [
+      "Ukali",
+      "Severity",
+      "Gravité"
+    ],
+    "vendor": [
+      "Fundi",
+      "Service vendor",
+      "Prestataire"
+    ],
+    "workOrder": [
+      "Agizo la kazi",
+      "Work order",
+      "Ordre de travail"
+    ],
+    "nextService": [
+      "Huduma inayofuata",
+      "Next service",
+      "Prochain entretien"
+    ],
+    "source": [
+      "Chanzo",
+      "Source",
+      "Source"
+    ],
+    "assignee": [
+      "Mhusika",
+      "Assigned to",
+      "Responsable"
+    ],
+    "resolvedDate": [
+      "Tarehe ya kufunga",
+      "Resolved date",
+      "Date de résolution"
+    ],
+    "code": [
+      "Msimbo",
+      "Code",
+      "Code"
+    ],
+    "effectiveDate": [
+      "Tarehe ya kuanza",
+      "Effective date",
+      "Date d’effet"
+    ],
+    "description": [
+      "Maelezo",
+      "Description",
+      "Description"
+    ],
+    "enabled": [
+      "Imewezeshwa",
+      "Enabled",
+      "Activé"
+    ],
+    "firstName": [
+      "Jina la kwanza",
+      "First name",
+      "Prénom"
+    ],
+    "lastName": [
+      "Jina la ukoo",
+      "Last name",
+      "Nom"
+    ],
+    "employeeId": [
+      "Namba ya mfanyakazi",
+      "Employee ID",
+      "Matricule"
+    ],
+    "organization": [
+      "Shirika",
+      "Organisation",
+      "Organisation"
+    ],
+    "department": [
+      "Idara",
+      "Department",
+      "Service"
+    ],
+    "jobTitle": [
+      "Wadhifa",
+      "Job title",
+      "Fonction"
+    ],
+    "branch": [
+      "Tawi",
+      "Branch",
+      "Agence"
+    ],
+    "manager": [
+      "Meneja",
+      "Manager",
+      "Responsable"
+    ],
+    "timezone": [
+      "Saa za eneo",
+      "Time zone",
+      "Fuseau horaire"
+    ],
+    "preferredLanguage": [
+      "Lugha",
+      "Preferred language",
+      "Langue"
+    ],
+    "mfa": [
+      "Uthibitishaji wa hatua mbili",
+      "Two-factor status",
+      "Double authentification"
+    ],
+    "lastLogin": [
+      "Mara ya mwisho kuingia",
+      "Last sign-in",
+      "Dernière connexion"
+    ],
+    "locked": [
+      "Akaunti imefungwa",
+      "Account locked",
+      "Compte verrouillé"
+    ],
+    "action": [
+      "Kitendo",
+      "Action",
+      "Action"
+    ],
+    "actor": [
+      "Aliyetenda",
+      "Actor",
+      "Auteur"
+    ],
+    "entity": [
+      "Aina ya rekodi",
+      "Record type",
+      "Type de dossier"
+    ],
+    "before": [
+      "Kabla",
+      "Before",
+      "Avant"
+    ],
+    "after": [
+      "Baada",
+      "After",
+      "Après"
+    ],
+    "policy": [
+      "Namba ya sera",
+      "Policy number",
+      "Numéro de police"
+    ],
+    "insurer": [
+      "Bima",
+      "Insurer",
+      "Assureur"
+    ],
+    "workshop": [
+      "Karakana",
+      "Workshop",
+      "Atelier"
+    ],
+    "kilometres": [
+      "Kilomita",
+      "Kilometres",
+      "Kilomètres"
+    ],
+    "sourceType": [
+      "Chanzo",
+      "Source",
+      "Source"
+    ],
+    "factor": [
+      "Kigezo cha mfano (kg CO₂e/km)",
+      "Illustrative factor (kg CO₂e/km)",
+      "Facteur indicatif (kg CO₂e/km)"
+    ],
+    "soh": [
+      "Afya ya betri (%)",
+      "State of health (%)",
+      "État de santé (%)"
+    ],
+    "soc": [
+      "Chaji (%)",
+      "State of charge (%)",
+      "État de charge (%)"
+    ],
+    "temperature": [
+      "Joto (°C)",
+      "Temperature (°C)",
+      "Température (°C)"
+    ],
+    "voltage": [
+      "Volti (V)",
+      "Voltage (V)",
+      "Tension (V)"
+    ],
+    "cycles": [
+      "Mizunguko",
+      "Charging cycles",
+      "Cycles de charge"
+    ],
+    "energy": [
+      "Nishati (kWh)",
+      "Energy (kWh)",
+      "Énergie (kWh)"
+    ],
+    "provider": [
+      "Mtoa huduma",
+      "Provider",
+      "Fournisseur"
+    ],
+    "tracker": [
+      "Mfano wa kifaa",
+      "Tracker model",
+      "Modèle du traceur"
+    ],
+    "acceptance": [
+      "Matokeo ya majaribio",
+      "Acceptance evidence",
+      "Preuve de réception"
+    ],
+    "contractType": [
+      "Aina ya mkataba",
+      "Contract type",
+      "Type de contrat"
+    ],
+    "version": [
+      "Toleo",
+      "Version",
+      "Version"
+    ],
+    "plan": [
+      "Mpango wa malipo",
+      "Payment plan",
+      "Plan de paiement"
+    ],
+    "rationale": [
+      "Sababu ya muda maalum",
+      "Custom term rationale",
+      "Motif de la durée personnalisée"
+    ],
+    "agentCode": [
+      "Msimbo wa wakala",
+      "Agent code",
+      "Code agent"
+    ]
+  },
+  "links": {
+    "agentRef": "agents",
+    "vehicleRef": "vehicles",
+    "quoteRef": "quotes",
+    "saleRef": "sales",
+    "driverRef": "drivers",
+    "leaseRef": "agreements",
+    "paymentRef": "payments"
+  },
+  "demoNumbers": {
+    "rating": [
+      1,
+      5
+    ],
+    "year": [
+      2000,
+      2035
+    ],
+    "motor": [
+      0,
+      1000
+    ],
+    "payload": [
+      0,
+      50000
+    ],
+    "quantity": [
+      1,
+      1000
+    ],
+    "taxRate": [
+      0,
+      100
+    ],
+    "discount": [
+      0,
+      999999999
+    ],
+    "validity": [
+      1,
+      365
+    ],
+    "graceDays": [
+      0,
+      90
+    ],
+    "keys": [
+      0,
+      10
+    ],
+    "sequence": [
+      1,
+      60
+    ],
+    "fee": [
+      0,
+      999999999
+    ],
+    "variance": [
+      -999999999,
+      999999999
+    ],
+    "speed": [
+      0,
+      250
+    ],
+    "signal": [
+      -180,
+      0
+    ],
+    "deviceVoltage": [
+      0,
+      150
+    ],
+    "kilometres": [
+      0,
+      2000
+    ],
+    "factor": [
+      0,
+      1
+    ],
+    "soh": [
+      0,
+      100
+    ],
+    "soc": [
+      0,
+      100
+    ],
+    "temperature": [
+      -40,
+      100
+    ],
+    "voltage": [
+      0,
+      1000
+    ],
+    "cycles": [
+      0,
+      20000
+    ],
+    "energy": [
+      0,
+      2000
+    ]
+  },
+  "demoDates": [
+    "onboardingDate",
+    "warranty",
+    "deliveryDate",
+    "dob",
+    "drivingSince",
+    "licenseExpiry",
+    "startDate",
+    "signedDate",
+    "expectedDate",
+    "settledDate",
+    "settlementDate",
+    "nextContact",
+    "transferDate",
+    "lastSeen",
+    "nextService",
+    "resolvedDate",
+    "effectiveDate",
+    "lastLogin"
+  ],
+  "demoChoices": {
+    "risk": [
+      "Low",
+      "Medium",
+      "High"
+    ],
+    "condition": [
+      "New",
+      "Good",
+      "Inspection required"
+    ],
+    "frequency": [
+      "Monthly",
+      "Weekly"
+    ],
+    "severity": [
+      "Low",
+      "Medium",
+      "High",
+      "Critical"
+    ],
+    "priority": [
+      "Low",
+      "Medium",
+      "High",
+      "Critical"
+    ],
+    "zone": [
+      "Service depot",
+      "Operating area",
+      "Restricted area"
+    ],
+    "enabled": [
+      "Yes",
+      "No"
+    ],
+    "locked": [
+      "Yes",
+      "No"
+    ],
+    "mfa": [
+      "Enrolled",
+      "Pending"
+    ],
+    "preferredLanguage": [
+      "Kiswahili",
+      "English",
+      "Français"
+    ],
+    "currency": [
+      "TZS"
+    ],
+    "ignition": [
+      "Parked",
+      "Moving",
+      "Unknown"
+    ],
+    "category": [
+      "Regions",
+      "Districts",
+      "Branches",
+      "Vehicle models",
+      "Manufacturers",
+      "Battery types",
+      "Payment channels",
+      "Gateways",
+      "Banks",
+      "Currency",
+      "Lease plans",
+      "Payment frequency",
+      "KYC documents",
+      "Alert reasons",
+      "Geofence types",
+      "Service categories",
+      "Workshops",
+      "Ticket priorities",
+      "Ownership documents",
+      "Reconciliation exceptions",
+      "Handover checklist",
+      "Languages",
+      "Approval reasons",
+      "Tax codes"
+    ],
+    "plan": [
+      "Lump-sum purchase",
+      "12 months",
+      "24 months",
+      "36 months",
+      "Custom"
+    ],
+    "sourceType": [
+      "Manual odometer",
+      "Simulated GPS"
+    ]
+  }
+}

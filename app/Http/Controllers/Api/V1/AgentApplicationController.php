@@ -1,0 +1,246 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\StoreAgentApplicationRequest;
+use App\Http\Resources\AgentApplicationResource;
+use App\Models\Agency;
+use App\Models\Application;
+use App\Models\Organisation;
+use App\Models\Role;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class AgentApplicationController extends Controller
+{
+    public function index(Request $request): AnonymousResourceCollection
+    {
+        $organisation = $this->organisation();
+        $filters = $request->validate([
+            'status' => ['sometimes', 'in:draft,review,approved,rejected'],
+            'search' => ['sometimes', 'string', 'max:180'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $applications = Application::query()
+            ->where('organisation_id', $organisation->getKey())
+            ->where('type', 'agent')
+            ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when($filters['search'] ?? null, function ($query, string $search): void {
+                $query->where(function ($query) use ($search): void {
+                    $query->where('details->name', 'like', "%{$search}%")
+                        ->orWhere('details->email', 'like', "%{$search}%");
+                });
+            })
+            ->latest()
+            ->paginate($filters['per_page'] ?? 15)
+            ->withQueryString();
+
+        return AgentApplicationResource::collection($applications);
+    }
+
+    public function store(StoreAgentApplicationRequest $request): JsonResponse
+    {
+        $organisation = $this->organisation();
+        abort_unless($organisation->status === 'active', 404);
+
+        $validated = $request->validated();
+        $attachment = $validated['attachment'] ?? null;
+        $passwordHash = Hash::make($validated['password']);
+        unset($validated['attachment']);
+        unset($validated['password'], $validated['password_confirmation']);
+
+        $alreadySubmitted = Application::query()
+            ->where('organisation_id', $organisation->getKey())
+            ->where('type', 'agent')
+            ->whereIn('status', ['draft', 'review'])
+            ->where('details->email', $validated['email'])
+            ->exists();
+
+        if ($alreadySubmitted) {
+            return response()->json(['message' => 'An application for this email is already under review.'], 409);
+        }
+
+        if ($attachment) {
+            $validated['attachment_path'] = $attachment->store('agent-applications', 'local');
+            $validated['attachment_name'] = $attachment->getClientOriginalName();
+        }
+
+        $application = DB::transaction(function () use ($request, $organisation, $validated, $passwordHash): Application {
+            $application = Application::query()->create([
+                'organisation_id' => $organisation->getKey(),
+                'applicant_user_id' => $request->user()?->getAuthIdentifier(),
+                'submitted_by_user_id' => $request->user()?->getAuthIdentifier(),
+                'type' => 'agent',
+                'status' => 'review',
+                'details' => $validated,
+                'applicant_password_hash' => $passwordHash,
+                'submitted_at' => now(),
+            ]);
+
+            $this->recordAudit($request, 'agent_application.submitted', $organisation, $application, []);
+
+            return $application;
+        });
+
+        return response()->json([
+            'message' => 'Agent application submitted successfully.',
+            'data' => new AgentApplicationResource($application),
+        ], 201);
+    }
+
+    public function show(Application $application): AgentApplicationResource
+    {
+        $this->ensureAgentApplicationBelongsToOrganisation($application);
+
+        return new AgentApplicationResource($application);
+    }
+
+    public function approve(Request $request, Application $application): JsonResponse
+    {
+        $organisation = $this->organisation();
+        $this->ensureAgentApplicationBelongsToOrganisation($application);
+        abort_unless($application->status === 'review', 409, 'Only applications under review can be approved.');
+        abort_unless($application->applicant_password_hash, 409, 'This application does not contain sign-in credentials. Ask the applicant to submit it again.');
+
+        $details = $application->details;
+        abort_if(User::query()->where('email', $details['email'])->exists(), 409, 'The applicant email is already assigned to another user.');
+        $agentAdminRole = Role::query()
+            ->whereNull('organisation_id')
+            ->where('slug', 'agent-admin-owner')
+            ->firstOrFail();
+
+        DB::transaction(function () use ($request, $organisation, $application, $details, $agentAdminRole): void {
+            $agency = Agency::query()->create([
+                'organisation_id' => $organisation->getKey(),
+                'region_id' => $details['region_id'],
+                'name' => $details['name'],
+                'business_id' => $details['business_id'] ?? null,
+                'tax_id' => $details['tax_id'] ?? null,
+                'license_number' => $details['license'],
+                'contact_name' => $details['contact_name'] ?? null,
+                'email' => $details['email'],
+                'phone' => $details['contact'],
+                'address' => $details['address'],
+                'onboarding_date' => today(),
+                'status' => 'active',
+                'notes' => $details['notes'] ?? null,
+            ]);
+
+            $agencyAdmin = User::query()->create([
+                'name' => ($details['contact_name'] ?? null) ?: $details['name'],
+                'email' => $details['email'],
+                'phone' => $details['contact'],
+                'password' => $application->applicant_password_hash,
+                'status' => 'active',
+                'preferred_locale' => 'en',
+            ]);
+
+            $membership = $agencyAdmin->memberships()->create([
+                'organisation_id' => $organisation->getKey(),
+                'agency_id' => $agency->getKey(),
+                'status' => 'active',
+                'joined_at' => now(),
+            ]);
+
+            $membership->roles()->attach($agentAdminRole);
+
+            $application->update([
+                'agency_id' => $agency->getKey(),
+                'applicant_user_id' => $agencyAdmin->getKey(),
+                'applicant_password_hash' => null,
+                'status' => 'approved',
+                'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
+                'reviewed_at' => now(),
+            ]);
+
+            $this->recordAudit($request, 'agent_application.approved', $organisation, $application, [
+                'agency_id' => $agency->getKey(),
+                'agency_admin_user_id' => $agencyAdmin->getKey(),
+            ]);
+        });
+
+        return response()->json([
+            'message' => 'Agent application approved and agency created successfully.',
+            'data' => new AgentApplicationResource($application->refresh()),
+        ]);
+    }
+
+    public function reject(Request $request, Application $application): JsonResponse
+    {
+        $organisation = $this->organisation();
+        $this->ensureAgentApplicationBelongsToOrganisation($application);
+        abort_unless($application->status === 'review', 409, 'Only applications under review can be rejected.');
+
+        $validated = $request->validate(['review_note' => ['required', 'string', 'max:2000']]);
+
+        DB::transaction(function () use ($request, $organisation, $application, $validated): void {
+            $application->update([
+                'status' => 'rejected',
+                'applicant_password_hash' => null,
+                'review_note' => $validated['review_note'],
+                'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
+                'reviewed_at' => now(),
+            ]);
+
+            $this->recordAudit($request, 'agent_application.rejected', $organisation, $application, []);
+        });
+
+        return response()->json([
+            'message' => 'Agent application rejected.',
+            'data' => new AgentApplicationResource($application->refresh()),
+        ]);
+    }
+
+    public function attachment(Application $application): StreamedResponse
+    {
+        $this->ensureAgentApplicationBelongsToOrganisation($application);
+        abort_unless(isset($application->details['attachment_path']), 404);
+
+        return Storage::disk('local')->download(
+            $application->details['attachment_path'],
+            $application->details['attachment_name'] ?? 'agent-application-document',
+        );
+    }
+
+    private function ensureAgentApplicationBelongsToOrganisation(Application $application): void
+    {
+        $organisation = $this->organisation();
+
+        abort_unless(
+            $application->organisation_id === $organisation->getKey() && $application->type === 'agent',
+            404,
+        );
+    }
+
+    private function organisation(): Organisation
+    {
+        return Organisation::query()->firstOrFail();
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     */
+    private function recordAudit(Request $request, string $event, Organisation $organisation, Application $application, array $metadata): void
+    {
+        DB::table('audit_events')->insert([
+            'organisation_id' => $organisation->getKey(),
+            'agency_id' => $application->agency_id,
+            'actor_id' => $request->user()?->getAuthIdentifier(),
+            'event' => $event,
+            'subject_type' => Application::class,
+            'subject_id' => $application->getKey(),
+            'metadata' => json_encode($metadata, JSON_THROW_ON_ERROR),
+            'ip_address' => $request->ip(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+}

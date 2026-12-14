@@ -1,0 +1,1 @@
+<div id="app"></div><div id="toast" role="status"></div>

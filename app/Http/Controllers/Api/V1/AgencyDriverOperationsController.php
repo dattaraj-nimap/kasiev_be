@@ -1,0 +1,506 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\StoreDriverLeaseRequest;
+use App\Http\Resources\LeaseResource;
+use App\Http\Resources\PaymentResource;
+use App\Http\Resources\SupportRequestResource;
+use App\Models\Agency;
+use App\Models\Driver;
+use App\Models\Installment;
+use App\Models\Lease;
+use App\Models\Organisation;
+use App\Models\Payment;
+use App\Models\SupportRequest;
+use App\Models\User;
+use App\Models\Vehicle;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class AgencyDriverOperationsController extends Controller
+{
+    public function createLeaseForAgency(
+        StoreDriverLeaseRequest $request,
+        Driver $driver,
+    ): JsonResponse {
+        $agency = $this->currentAgency($request, 'manage_drivers');
+        $this->ensureDriverBelongsToAgency($driver, $agency);
+
+        return $this->createLease($request, $agency, $driver);
+    }
+
+    public function createLeaseForSuperadmin(
+        StoreDriverLeaseRequest $request,
+        Agency $agency,
+        Driver $driver,
+    ): JsonResponse {
+        $this->ensureSuperadmin($request);
+        $this->ensureAgencyBelongsToOrganisation($agency);
+        abort_unless($driver->agency_id === $agency->getKey(), 404);
+        abort_unless($agency->status === 'active' && $driver->status === 'active', 409, 'The agency and driver must be active.');
+
+        return $this->createLease($request, $agency, $driver);
+    }
+
+    public function leases(Request $request): AnonymousResourceCollection
+    {
+        $agency = $this->currentAgency($request, 'manage_drivers');
+        $filters = $request->validate([
+            'status' => ['sometimes', 'in:active,completed'],
+            'driver_id' => ['sometimes', 'integer'],
+            'search' => ['sometimes', 'string', 'max:180'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $leases = $this->agencyLeaseQuery($agency)
+            ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('status', $status))
+            ->when(isset($filters['driver_id']), fn (Builder $query) => $query->where('driver_id', $filters['driver_id']))
+            ->when($filters['search'] ?? null, function (Builder $query, string $search): void {
+                $query->where(function (Builder $leaseQuery) use ($search): void {
+                    $leaseQuery->where('lease_number', 'like', "%{$search}%")
+                        ->orWhereHas('driver.user', fn (Builder $userQuery) => $userQuery->where('name', 'like', "%{$search}%"))
+                        ->orWhereHas('vehicle', fn (Builder $vehicleQuery) => $vehicleQuery->where('registration_number', 'like', "%{$search}%"));
+                });
+            })
+            ->orderByDesc('start_date')
+            ->orderByDesc('id')
+            ->paginate($filters['per_page'] ?? 15)
+            ->withQueryString();
+
+        return LeaseResource::collection($leases);
+    }
+
+    public function showLease(Request $request, Lease $lease): LeaseResource
+    {
+        $agency = $this->currentAgency($request, 'manage_drivers');
+
+        return new LeaseResource($this->agencyLeaseQuery($agency)->findOrFail($lease->getKey()));
+    }
+
+    public function completeLease(Request $request, Lease $lease): JsonResponse
+    {
+        $agency = $this->currentAgency($request, 'manage_drivers');
+        abort_unless($lease->agency_id === $agency->getKey(), 404);
+
+        $lease = DB::transaction(function () use ($request, $agency, $lease): Lease {
+            $lockedLease = Lease::query()->whereKey($lease->getKey())->lockForUpdate()->firstOrFail();
+            abort_unless($lockedLease->agency_id === $agency->getKey(), 404);
+            abort_unless($lockedLease->status === 'active', 409, 'Only active leases can be completed.');
+
+            $installments = $lockedLease->installments()->lockForUpdate()->get();
+            abort_unless(
+                $installments->count() === $lockedLease->installment_count
+                    && $installments->every(fn (Installment $installment): bool => $installment->status === 'paid'),
+                409,
+                'All lease installments must be paid before completing the lease.',
+            );
+            abort_unless(
+                ! $lockedLease->payments()->where('status', 'pending')->exists(),
+                409,
+                'A pending payment must be reviewed before completing the lease.',
+            );
+
+            $vehicle = Vehicle::query()
+                ->where('agency_id', $agency->getKey())
+                ->whereKey($lockedLease->vehicle_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            abort_unless($vehicle->status === 'assigned', 409, 'The lease vehicle is not currently assigned to a driver.');
+            abort_unless(
+                ! $vehicle->leases()
+                    ->where('status', 'active')
+                    ->whereKeyNot($lockedLease->getKey())
+                    ->exists(),
+                409,
+                'The vehicle has another active lease.',
+            );
+
+            $lockedLease->update(['status' => 'completed']);
+            $vehicle->update(['status' => 'available']);
+            $this->recordAudit($request, 'driver.lease_completed', $lockedLease, [
+                'vehicle_id' => $vehicle->getKey(),
+                'installments_paid' => $installments->count(),
+            ]);
+
+            return $lockedLease->load('vehicle');
+        });
+
+        return response()->json([
+            'message' => 'Lease completed and vehicle is available for another driver.',
+            'data' => new LeaseResource($lease),
+        ]);
+    }
+
+    public function pendingPayments(Request $request): AnonymousResourceCollection
+    {
+        $agency = $this->currentAgency($request, 'manage_collections');
+
+        return PaymentResource::collection(
+            Payment::query()
+                ->where('agency_id', $agency->getKey())
+                ->where('status', 'pending')
+                ->with(['lease:id,lease_number', 'driver.user:id,name,phone'])
+                ->latest('submitted_at')
+                ->paginate(30)
+                ->withQueryString(),
+        );
+    }
+
+    public function missedInstallments(Request $request): JsonResponse
+    {
+        $agency = $this->currentAgency($request, 'manage_collections');
+        $today = now('Africa/Dar_es_Salaam')->toDateString();
+        $missed = Installment::query()
+            ->where('status', 'due')
+            ->whereDate('due_date', '<', $today)
+            ->whereHas('lease', fn ($query) => $query->where('agency_id', $agency->getKey()))
+            ->with(['lease:id,driver_id,agency_id', 'lease.driver:id,user_id,driver_number', 'lease.driver.user:id,name,phone'])
+            ->orderBy('due_date')
+            ->get();
+
+        return response()->json([
+            'data' => $missed->map(fn (Installment $installment): array => [
+                'installment_id' => $installment->id,
+                'installment_number' => $installment->installment_number,
+                'due_date' => $installment->due_date->toDateString(),
+                'amount' => $installment->amount,
+                'driver' => [
+                    'id' => $installment->lease->driver->id,
+                    'driver_number' => $installment->lease->driver->driver_number,
+                    'name' => $installment->lease->driver->user?->name,
+                    'phone' => $installment->lease->driver->user?->phone,
+                ],
+            ]),
+        ]);
+    }
+
+    public function supportRequests(Request $request): AnonymousResourceCollection
+    {
+        $agency = $this->currentAgency($request, 'manage_drivers');
+
+        return SupportRequestResource::collection(
+            SupportRequest::query()
+                ->where('agency_id', $agency->getKey())
+                ->with('driver.user:id,name,phone')
+                ->latest()
+                ->paginate(30)
+                ->withQueryString(),
+        );
+    }
+
+    public function supportRequestPhoto(Request $request, SupportRequest $supportRequest): StreamedResponse
+    {
+        $agency = $this->currentAgency($request, 'manage_drivers');
+        abort_unless($supportRequest->agency_id === $agency->getKey(), 404);
+        abort_unless(
+            $supportRequest->photo_path !== null
+                && Storage::disk('local')->exists($supportRequest->photo_path),
+            404,
+            'Support request photo not found.',
+        );
+
+        return Storage::disk('local')->download($supportRequest->photo_path);
+    }
+
+    public function closeSupportRequest(Request $request, SupportRequest $supportRequest): JsonResponse
+    {
+        $agency = $this->currentAgency($request, 'manage_drivers');
+        abort_unless($supportRequest->agency_id === $agency->getKey(), 404);
+        abort_unless($supportRequest->status === 'open', 409, 'This support request is already closed.');
+
+        $supportRequest->update(['status' => 'closed']);
+
+        return response()->json([
+            'message' => 'Support request closed.',
+            'data' => new SupportRequestResource($supportRequest),
+        ]);
+    }
+
+    public function approvePayment(Request $request, Payment $payment): JsonResponse
+    {
+        $agency = $this->currentAgency($request, 'manage_collections');
+        abort_unless($payment->agency_id === $agency->getKey(), 404);
+        abort_unless($payment->source === 'driver_app', 409, 'Only driver-submitted payments need review.');
+        abort_unless($payment->status === 'pending', 409, 'Only pending payments can be approved.');
+
+        $payment = DB::transaction(function () use ($request, $payment): Payment {
+            $payment = Payment::query()->whereKey($payment->getKey())->lockForUpdate()->firstOrFail();
+            abort_unless($payment->status === 'pending', 409, 'This payment has already been processed.');
+            $installments = Installment::query()
+                ->where('lease_id', $payment->lease_id)
+                ->where('status', 'due')
+                ->whereDate('due_date', '<=', $payment->due_through->toDateString())
+                ->lockForUpdate()
+                ->get();
+            abort_unless(
+                $installments->count() === $payment->installments_covered
+                    && number_format((float) $installments->sum(fn (Installment $installment): float => (float) $installment->amount), 2, '.', '')
+                        === number_format((float) $payment->amount, 2, '.', ''),
+                409,
+                'The installments covered by this payment have changed. Review the driver account before confirming.',
+            );
+
+            $payment->update([
+                'status' => 'paid',
+                'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
+                'reviewed_at' => now(),
+            ]);
+            Installment::query()
+                ->whereKey($installments->modelKeys())
+                ->update(['status' => 'paid', 'paid_at' => now()]);
+            $this->recordAudit($request, 'driver.payment_approved', $payment, []);
+
+            return $payment->load('lease:id,lease_number');
+        });
+
+        return response()->json([
+            'message' => 'Payment confirmed and installment marked paid.',
+            'data' => new PaymentResource($payment),
+        ]);
+    }
+
+    public function rejectPayment(Request $request, Payment $payment): JsonResponse
+    {
+        $agency = $this->currentAgency($request, 'manage_collections');
+        abort_unless($payment->agency_id === $agency->getKey(), 404);
+        abort_unless($payment->status === 'pending', 409, 'Only pending payments can be returned.');
+        $validated = $request->validate(['review_note' => ['required', 'string', 'max:2000']]);
+
+        $payment->update([
+            'status' => 'rejected',
+            'review_note' => $validated['review_note'],
+            'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
+            'reviewed_at' => now(),
+        ]);
+        $this->recordAudit($request, 'driver.payment_rejected', $payment, []);
+
+        return response()->json([
+            'message' => 'Payment returned to the driver. The installment remains due.',
+            'data' => new PaymentResource($payment->load('installment:id,installment_number,due_date')),
+        ]);
+    }
+
+    public function recordCollectedPayment(Request $request, Driver $driver): JsonResponse
+    {
+        $agency = $this->currentAgency($request, 'manage_collections');
+        $this->ensureDriverBelongsToAgency($driver, $agency);
+        $validated = $request->validate([
+            'payment_method' => ['required', 'in:cash,mpesa,airtel_money,mixx_by_yas,bank_transfer'],
+            'reference' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $lease = $driver->leases()->where('status', 'active')->latest('start_date')->first();
+        abort_unless($lease, 409, 'This driver has no active lease.');
+        $today = now('Africa/Dar_es_Salaam')->toDateString();
+        $dueInstallments = $lease->installments()
+            ->where('status', 'due')
+            ->whereDate('due_date', '<=', $today)
+            ->orderBy('due_date')
+            ->orderBy('installment_number')
+            ->get();
+        abort_if($dueInstallments->isEmpty(), 409, 'There is no daily installment due for this driver.');
+
+        $amountDue = $dueInstallments->sum(fn (Installment $installment): float => (float) $installment->amount);
+        $payment = DB::transaction(function () use ($request, $agency, $driver, $lease, $dueInstallments, $amountDue, $today, $validated): Payment {
+            $lockedInstallments = Installment::query()
+                ->whereIn('id', $dueInstallments->modelKeys())
+                ->where('status', 'due')
+                ->lockForUpdate()
+                ->get();
+            abort_unless($lockedInstallments->count() === $dueInstallments->count(), 409, 'One or more due installments have already been processed.');
+            abort_if($lease->payments()->where('status', 'pending')->exists(), 409, 'A driver payment is still awaiting review.');
+
+            $payment = Payment::query()->create([
+                'organisation_id' => $agency->organisation_id,
+                'agency_id' => $agency->getKey(),
+                'driver_id' => $driver->getKey(),
+                'lease_id' => $lease->getKey(),
+                'submitted_by_user_id' => $request->user()->getAuthIdentifier(),
+                'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
+                'amount' => $amountDue,
+                'installments_covered' => $lockedInstallments->count(),
+                'due_through' => $today,
+                'payment_method' => $validated['payment_method'],
+                'source' => 'agent_staff',
+                'status' => 'paid',
+                'reference' => $validated['reference'] ?? null,
+                'submitted_at' => now(),
+                'reviewed_at' => now(),
+            ]);
+
+            Installment::query()
+                ->whereKey($lockedInstallments->modelKeys())
+                ->update(['status' => 'paid', 'paid_at' => now()]);
+            $this->recordAudit($request, 'driver.payment_collected', $payment, []);
+
+            return $payment->load('lease:id,lease_number');
+        });
+
+        return response()->json([
+            'message' => 'Collected payment recorded and installment marked paid.',
+            'data' => new PaymentResource($payment),
+        ], 201);
+    }
+
+    private function createLease(Request $request, Agency $agency, Driver $driver): JsonResponse
+    {
+        abort_unless($driver->status === 'active', 409, 'Only active drivers can receive a lease.');
+        abort_if($driver->leases()->where('status', 'active')->exists(), 409, 'This driver already has an active lease.');
+
+        $values = $request->validated();
+        $totalCents = (int) round((float) $values['total_amount'] * 100);
+        $scheduledCents = (int) round((float) $values['daily_installment'] * 100) * (int) $values['installment_count'];
+        abort_unless($totalCents === $scheduledCents, 422, 'Total amount must equal the daily installment multiplied by the number of days.');
+
+        abort_if(
+            Lease::query()->where('organisation_id', $agency->organisation_id)->where('lease_number', $values['lease_number'])->exists(),
+            409,
+            'This lease number is already in use.',
+        );
+
+        $lease = DB::transaction(function () use ($request, $agency, $driver, $values): Lease {
+            $vehicle = Vehicle::query()
+                ->where('organisation_id', $agency->organisation_id)
+                ->where('agency_id', $agency->getKey())
+                ->lockForUpdate()
+                ->findOrFail($values['vehicle_id']);
+            abort_unless($vehicle->status === 'available' && ! $vehicle->activeLease()->exists(), 409, 'This vehicle is not available for a new lease.');
+            $agencyAssignment = $vehicle->currentAgencyAssignment()->first();
+            abort_unless($agencyAssignment, 409, 'This vehicle has no active agency contract assignment.');
+            $vehicle->update(['status' => 'assigned']);
+
+            $startDate = CarbonImmutable::createFromFormat('Y-m-d', $values['start_date']);
+            $installmentCount = (int) $values['installment_count'];
+            $endDate = $startDate->addDays($installmentCount - 1);
+            abort_unless(
+                $startDate->greaterThanOrEqualTo($agencyAssignment->contract_start_date ?? $startDate)
+                    && ($agencyAssignment->contract_end_date === null || $endDate->lessThanOrEqualTo($agencyAssignment->contract_end_date)),
+                409,
+                'The lease dates must fall within the agency vehicle contract dates.',
+            );
+            $lease = Lease::query()->create([
+                'organisation_id' => $agency->organisation_id,
+                'agency_id' => $agency->getKey(),
+                'driver_id' => $driver->getKey(),
+                'vehicle_id' => $vehicle->getKey(),
+                'created_by_user_id' => $request->user()->getAuthIdentifier(),
+                'lease_number' => $values['lease_number'],
+                'total_amount' => $values['total_amount'],
+                'daily_installment' => $values['daily_installment'],
+                'installment_count' => $installmentCount,
+                'start_date' => $startDate->toDateString(),
+                'end_date' => $endDate->toDateString(),
+                'delivered_at' => $values['delivered_at'] ?? null,
+                'status' => 'active',
+            ]);
+
+            $installments = [];
+            for ($day = 0; $day < $installmentCount; $day++) {
+                $installments[] = [
+                    'lease_id' => $lease->getKey(),
+                    'installment_number' => $day + 1,
+                    'due_date' => $startDate->addDays($day)->toDateString(),
+                    'amount' => $values['daily_installment'],
+                    'status' => 'due',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ];
+            }
+            Installment::query()->insert($installments);
+            $this->recordAudit($request, 'driver.lease_assigned', $lease, ['driver_id' => $driver->getKey(), 'vehicle_id' => $vehicle->getKey()]);
+
+            return $lease->load('vehicle');
+        });
+
+        return response()->json([
+            'message' => 'Vehicle and daily lease schedule assigned to the driver.',
+            'data' => new LeaseResource($lease),
+        ], 201);
+    }
+
+    private function currentAgency(Request $request, string $permission): Agency
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        $membership = $user->memberships()
+            ->where('status', 'active')
+            ->whereNotNull('agency_id')
+            ->whereHas('roles.permissions', fn ($query) => $query->where('code', $permission))
+            ->with('agency')
+            ->first();
+
+        abort_unless($membership?->agency instanceof Agency, 403, 'This account does not have access to an active agency.');
+        abort_unless($membership->agency->status === 'active', 403, 'This agency account is not active.');
+
+        return $membership->agency;
+    }
+
+    private function agencyLeaseQuery(Agency $agency): Builder
+    {
+        return Lease::query()
+            ->where('agency_id', $agency->getKey())
+            ->with([
+                'driver:id,user_id,driver_number',
+                'driver.user:id,name,email,phone',
+                'vehicle:id,registration_number,manufacturer,model,status',
+            ])
+            ->withCount([
+                'installments',
+                'installments as paid_installments_count' => fn (Builder $query) => $query->where('status', 'paid'),
+                'installments as due_installments_count' => fn (Builder $query) => $query->where('status', 'due'),
+            ])
+            ->withSum([
+                'installments as paid_installment_amount' => fn (Builder $query) => $query->where('status', 'paid'),
+            ], 'amount');
+    }
+
+    private function ensureDriverBelongsToAgency(Driver $driver, Agency $agency): void
+    {
+        abort_unless($driver->agency_id === $agency->getKey(), 404);
+    }
+
+    private function ensureSuperadmin(Request $request): void
+    {
+        abort_unless(
+            $request->user()?->memberships()
+                ->where('status', 'active')
+                ->whereHas('roles', fn ($query) => $query->where('slug', 'superadmin'))
+                ->exists(),
+            403,
+            'Only Superadmin can use this endpoint.',
+        );
+    }
+
+    private function ensureAgencyBelongsToOrganisation(Agency $agency): void
+    {
+        abort_unless($agency->organisation_id === Organisation::query()->value('id'), 404);
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     */
+    private function recordAudit(Request $request, string $event, Lease|Payment $subject, array $metadata): void
+    {
+        DB::table('audit_events')->insert([
+            'organisation_id' => $subject->organisation_id,
+            'agency_id' => $subject->agency_id,
+            'actor_id' => $request->user()?->getAuthIdentifier(),
+            'event' => $event,
+            'subject_type' => $subject::class,
+            'subject_id' => $subject->getKey(),
+            'metadata' => json_encode($metadata, JSON_THROW_ON_ERROR),
+            'ip_address' => $request->ip(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+}

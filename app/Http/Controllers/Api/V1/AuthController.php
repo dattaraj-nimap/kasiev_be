@@ -3,139 +3,116 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\DriverResource;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
-    /** Create a patient account and return its API token. */
-    public function register(Request $request): JsonResponse
+    public function driverLogin(Request $request): JsonResponse
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'min:2', 'max:120'],
-            'email' => ['nullable', 'required_without:phone', 'email', 'max:255', 'unique:users,email'],
-            'phone' => ['nullable', 'required_without:email', 'regex:/^\+[1-9]\d{7,14}$/', 'unique:users,phone'],
-            'password' => ['required', 'string', 'min:12', 'confirmed'],
-            'device_name' => ['nullable', 'string', 'max:120'],
-        ]);
-
-        $user = DB::transaction(function () use ($validated): User {
-            $user = User::create([
-                'name' => $validated['name'],
-                'email' => isset($validated['email']) ? Str::lower(trim($validated['email'])) : null,
-                'phone' => $validated['phone'] ?? null,
-                'password' => $validated['password'],
-                'status' => 'active',
-            ]);
-
-            // Public registration can only assign the Patient role (fixed role ID 3).
-            DB::table('role_assignments')->insert([
-                'user_id' => $user->id,
-                'role_id' => 3,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
-            return $user;
-        });
-
-        return $this->tokenResponse($user, $validated['device_name'] ?? 'mobile-or-web', 201);
-    }
-
-    /** Verify credentials and issue a new API token. */
-    public function login(Request $request): JsonResponse
-    {
-        $validated = $request->validate([
-            'identifier' => ['required', 'string', 'max:255'],
+        $credentials = $request->validate([
+            'email' => ['required', 'email'],
             'password' => ['required', 'string'],
-            'device_name' => ['nullable', 'string', 'max:120'],
+            'device_name' => ['sometimes', 'string', 'max:120'],
         ]);
 
-        $identifier = trim($validated['identifier']);
-        $user = User::query()
-            ->where('email', Str::lower($identifier))
-            ->orWhere('phone', $identifier)
-            ->first();
+        $user = User::query()->where('email', strtolower($credentials['email']))->first();
+        $hasDriverRole = $user?->memberships()
+            ->where('status', 'active')
+            ->whereHas('roles', fn ($query) => $query->where('slug', 'driver'))
+            ->exists() ?? false;
 
-        if (! $user || ! Hash::check($validated['password'], $user->password) || $user->status !== 'active') {
-            return response()->json([
-                'message' => 'The provided credentials are incorrect.',
-            ], 401);
+        if (! $user || ! Hash::check($credentials['password'], $user->password)
+            || $user->status !== 'active' || ! $hasDriverRole) {
+            throw ValidationException::withMessages(['email' => ['The provided driver credentials are incorrect.']]);
         }
 
-        return $this->tokenResponse($user, $validated['device_name'] ?? 'mobile-or-web');
-    }
+        $driver = $user->driverProfiles()
+            ->where('status', 'active')
+            ->with(['agency:id,name,phone', 'region:id,name'])
+            ->first();
 
-    /** Return the signed-in user's basic profile and assigned roles. */
-    public function me(Request $request): JsonResponse
-    {
-        $user = $request->user();
-        $roles = DB::table('role_assignments')
-            ->join('roles', 'roles.id', '=', 'role_assignments.role_id')
-            ->where('role_assignments.user_id', $user->id)
-            ->where(function ($query): void {
-                $query->whereNull('role_assignments.ends_at')
-                    ->orWhere('role_assignments.ends_at', '>', now());
-            })
-            ->select('roles.id', 'roles.code', 'roles.name')
-            ->get();
+        if (! $driver) {
+            throw ValidationException::withMessages(['email' => ['This account does not have an active driver profile.']]);
+        }
+
+        $user->forceFill(['last_login_at' => now()])->save();
+        $token = $user->createToken($credentials['device_name'] ?? 'KasiEV Driver App');
 
         return response()->json([
+            'message' => 'Driver signed in successfully.',
             'data' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone,
-                'roles' => $roles,
+                'token' => $token->plainTextToken,
+                'user' => ['id' => $user->getKey(), 'name' => $user->name, 'email' => $user->email, 'phone' => $user->phone],
+                'driver' => new DriverResource($driver),
             ],
         ]);
     }
 
-    /** Revoke only the token used for this request. */
+    public function login(Request $request): JsonResponse
+    {
+        $credentials = $request->validate([
+            'email' => ['required', 'email'],
+            'password' => ['required', 'string'],
+            'device_name' => ['sometimes', 'string', 'max:120'],
+        ]);
+
+        $user = User::query()->where('email', strtolower($credentials['email']))->first();
+
+        if (! $user || ! Hash::check($credentials['password'], $user->password) || $user->status !== 'active') {
+            throw ValidationException::withMessages(['email' => ['The provided credentials are incorrect.']]);
+        }
+
+        $memberships = $user->memberships()
+            ->where('status', 'active')
+            ->with(['organisation:id,name,slug', 'agency:id,name', 'roles:id,name,slug'])
+            ->get();
+
+        if ($memberships->isEmpty()) {
+            throw ValidationException::withMessages(['email' => ['This account does not have an active role.']]);
+        }
+
+        $user->forceFill(['last_login_at' => now()])->save();
+        $token = $user->createToken($credentials['device_name'] ?? 'KasiEV app');
+
+        return response()->json([
+            'message' => 'Signed in successfully.',
+            'data' => [
+                'token' => $token->plainTextToken,
+                'user' => [
+                    'id' => $user->getKey(),
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'phone' => $user->phone,
+                    'memberships' => $memberships->map(fn ($membership): array => [
+                        'organisation' => $membership->organisation,
+                        'agency' => $membership->agency,
+                        'roles' => $membership->roles->map(fn ($role): array => [
+                            'id' => $role->getKey(),
+                            'name' => $role->name,
+                            'slug' => $role->slug,
+                        ]),
+                    ]),
+                ],
+            ],
+        ]);
+    }
+
+    public function me(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('memberships.organisation:id,name,slug', 'memberships.agency:id,name', 'memberships.roles:id,name,slug');
+
+        return response()->json(['data' => $user]);
+    }
+
     public function logout(Request $request): JsonResponse
     {
         $request->user()->currentAccessToken()?->delete();
 
-        return response()->json(['message' => 'Logged out successfully.']);
-    }
-
-    private function tokenResponse(User $user, string $deviceName, int $status = 200): JsonResponse
-    {
-        $token = $user->createToken($deviceName)->plainTextToken;
-        $roles = DB::table('role_assignments')
-            ->join('roles', 'roles.id', '=', 'role_assignments.role_id')
-            ->where('role_assignments.user_id', $user->id)
-            ->where('roles.is_active', true)
-            ->where(function ($query): void {
-                $query->whereNull('role_assignments.starts_at')
-                    ->orWhere('role_assignments.starts_at', '<=', now());
-            })
-            ->where(function ($query): void {
-                $query->whereNull('role_assignments.ends_at')
-                    ->orWhere('role_assignments.ends_at', '>', now());
-            })
-            ->select('roles.id', 'roles.code', 'roles.name')
-            ->distinct()
-            ->orderBy('roles.id')
-            ->get();
-
-        return response()->json([
-            'data' => [
-                'token_type' => 'Bearer',
-                'access_token' => $token,
-                'user' => [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'email' => $user->email,
-                    'phone' => $user->phone,
-                    'current_role' => $roles->first()?->code,
-                    'roles' => $roles,
-                ],
-            ],
-        ], $status);
+        return response()->json(['message' => 'Signed out successfully.']);
     }
 }

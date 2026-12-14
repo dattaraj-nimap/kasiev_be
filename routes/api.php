@@ -1,232 +1,197 @@
 <?php
 
-use App\Http\Controllers\Api\V1\AdminAccountController;
+use App\Http\Controllers\Api\V1\AdminAgencyManagementController;
 use App\Http\Controllers\Api\V1\AdminDashboardController;
-use App\Http\Controllers\Api\V1\AdminExportController;
+use App\Http\Controllers\Api\V1\AdminReportsController;
+use App\Http\Controllers\Api\V1\AdminVehicleController;
+use App\Http\Controllers\Api\V1\AdminVehicleQuotationController;
+use App\Http\Controllers\Api\V1\AdminVehicleSalesOrderController;
+use App\Http\Controllers\Api\V1\AgencyController;
+use App\Http\Controllers\Api\V1\AgencyDriverOperationsController;
+use App\Http\Controllers\Api\V1\AgencyNotificationController;
+use App\Http\Controllers\Api\V1\AgencyStaffController;
+use App\Http\Controllers\Api\V1\AgencyVehicleController;
+use App\Http\Controllers\Api\V1\AgencyVehicleQuotationController;
+use App\Http\Controllers\Api\V1\AgencyWorkspaceController;
+use App\Http\Controllers\Api\V1\AgentApplicationController;
 use App\Http\Controllers\Api\V1\AuthController;
-use App\Http\Controllers\Api\V1\ClinicalReportController;
-use App\Http\Controllers\Api\V1\ClinicianEarningsController;
-use App\Http\Controllers\Api\V1\ClinicianOnboardingController;
-use App\Http\Controllers\Api\V1\ConsultationController;
-use App\Http\Controllers\Api\V1\ConsultationSchedulingController;
-use App\Http\Controllers\Api\V1\ConsultationWorkflowController;
-use App\Http\Controllers\Api\V1\CoreMasterController;
-use App\Http\Controllers\Api\V1\DeviceController;
-use App\Http\Controllers\Api\V1\EcgRecordingController;
-use App\Http\Controllers\Api\V1\EcgSharingController;
-use App\Http\Controllers\Api\V1\EmergencyController;
-use App\Http\Controllers\Api\V1\FacilityController;
-use App\Http\Controllers\Api\V1\FamilyMemberController;
-use App\Http\Controllers\Api\V1\FaqController;
-use App\Http\Controllers\Api\V1\MedicalItemController;
-use App\Http\Controllers\Api\V1\NotificationController;
-use App\Http\Controllers\Api\V1\PasswordRecoveryController;
-use App\Http\Controllers\Api\V1\PatientAdministrationController;
-use App\Http\Controllers\Api\V1\PatientProfileController;
-use App\Http\Controllers\Api\V1\PolicyController;
-use App\Http\Controllers\Api\V1\PrivacyDataRightsController;
-use App\Http\Controllers\Api\V1\SubscriptionController;
-use App\Http\Controllers\Api\V1\SupportTicketController;
+use App\Http\Controllers\Api\V1\DriverApplicationController;
+use App\Http\Controllers\Api\V1\DriverPortalController;
+use App\Http\Controllers\Api\V1\OrganisationController;
+use App\Http\Controllers\Api\V1\RegionController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
-    Route::post('/admin/bootstrap', [AdminAccountController::class, 'bootstrap'])->middleware('throttle:3,1');
-
-    Route::middleware('throttle:10,1')->group(function (): void {
-        Route::post('/register', [AuthController::class, 'register']);
-        Route::post('/login', [AuthController::class, 'login']);
-    });
-
-    Route::post('/forgot-password', [PasswordRecoveryController::class, 'sendResetToken'])->middleware('throttle:5,1');
-    Route::post('/reset-password', [PasswordRecoveryController::class, 'resetPassword'])->middleware('throttle:5,1');
-
-    Route::get('/faqs', [FaqController::class, 'index']);
+    Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:6,1');
+    Route::post('driver/auth/login', [AuthController::class, 'driverLogin'])->middleware('throttle:6,1');
+    Route::get('regions', [RegionController::class, 'index']);
+    Route::post('agent-applications', [AgentApplicationController::class, 'store'])
+        ->middleware('throttle:6,1')
+        ->name('api.v1.agent-applications.store');
+    Route::post('driver-applications', [DriverApplicationController::class, 'storeSelfApplication'])
+        ->middleware('throttle:6,1');
+    Route::post('driver-enrollments/claim', [DriverApplicationController::class, 'claim'])
+        ->middleware('throttle:6,1');
+    Route::get('driver-registration/agencies', [AgencyController::class, 'driverRegistrationOptions']);
 
     Route::middleware('auth:sanctum')->group(function (): void {
-        Route::get('/me', [AuthController::class, 'me']);
-        Route::post('/logout', [AuthController::class, 'logout']);
+        Route::get('auth/me', [AuthController::class, 'me']);
+        Route::post('auth/logout', [AuthController::class, 'logout']);
+        Route::get('organisation', [OrganisationController::class, 'show']);
+        Route::get('admin/dashboard', [AdminDashboardController::class, 'index'])
+            ->middleware('permission:manage_organisations');
+        Route::get('admin/reports/collections', [AdminReportsController::class, 'collections'])
+            ->middleware('permission:manage_organisations');
+        Route::get('admin/reports/arrears', [AdminReportsController::class, 'arrears'])
+            ->middleware('permission:manage_organisations');
 
-        Route::get('/me/support-tickets', [SupportTicketController::class, 'index']);
-        Route::post('/me/support-tickets', [SupportTicketController::class, 'store'])->middleware('throttle:5,1');
-        Route::get('/me/support-tickets/{ticket}', [SupportTicketController::class, 'show']);
-        Route::post('/me/support-tickets/{ticket}/close', [SupportTicketController::class, 'close']);
-
-        Route::get('/admin/faqs', [FaqController::class, 'adminIndex']);
-        Route::post('/admin/faqs', [FaqController::class, 'store']);
-        Route::get('/admin/faqs/{faq}', [FaqController::class, 'show']);
-        Route::patch('/admin/faqs/{faq}', [FaqController::class, 'update']);
-        Route::get('/admin/support-tickets', [SupportTicketController::class, 'adminIndex']);
-        Route::get('/admin/support-tickets/{ticket}', [SupportTicketController::class, 'adminShow']);
-        Route::post('/admin/support-tickets/{ticket}/responses', [SupportTicketController::class, 'respond']);
-
-        Route::get('/me/notifications', [NotificationController::class, 'inbox']);
-        Route::post('/me/notifications/{notification}/read', [NotificationController::class, 'markRead']);
-        Route::post('/me/push-devices', [NotificationController::class, 'registerDevice']);
-        Route::delete('/me/push-devices/{device}', [NotificationController::class, 'revokeDevice']);
-
-        Route::get('/admin/dashboard', [AdminDashboardController::class, 'index']);
-        Route::post('/admin/admins', [AdminAccountController::class, 'createAdmin']);
-        Route::post('/admin/coordinators', [AdminAccountController::class, 'createCoordinator']);
-        Route::get('/admin/roles', [AdminAccountController::class, 'roles']);
-        Route::post('/admin/exports', [AdminExportController::class, 'store']);
-        Route::get('/admin/export-requests', [AdminExportController::class, 'index']);
-
-        Route::get('/admin/notification-templates', [NotificationController::class, 'templates']);
-        Route::post('/admin/notification-templates', [NotificationController::class, 'storeTemplate']);
-        Route::patch('/admin/notification-templates/{template}', [NotificationController::class, 'updateTemplate']);
-        Route::post('/admin/notification-templates/{template}/publish', [NotificationController::class, 'publishTemplate']);
-        Route::post('/admin/notification-templates/{template}/test', [NotificationController::class, 'testTemplate']);
-        Route::get('/admin/notification-deliveries', [NotificationController::class, 'deliveries']);
-
-        Route::get('/policies', [PatientAdministrationController::class, 'policies']);
-        Route::get('/policies/{key}', [PatientAdministrationController::class, 'showPolicy']);
-        Route::get('/me/consents', [PatientAdministrationController::class, 'myConsents']);
-        Route::post('/me/consents', [PatientAdministrationController::class, 'acceptConsent']);
-        Route::post('/me/consents/{consent}/withdraw', [PatientAdministrationController::class, 'withdrawConsent']);
-        Route::post('/me/data-rights-requests', [PrivacyDataRightsController::class, 'store'])->middleware('throttle:5,1');
-        Route::get('/me/data-rights-requests', [PrivacyDataRightsController::class, 'index']);
-        Route::get('/me/data-rights-requests/{dataRightsRequest}', [PrivacyDataRightsController::class, 'show']);
-        Route::get('/subscription-plans', [SubscriptionController::class, 'plans']);
-        Route::get('/me/subscriptions', [SubscriptionController::class, 'index']);
-        Route::post('/me/subscriptions', [SubscriptionController::class, 'store'])->middleware('throttle:10,1');
-        Route::post('/me/subscriptions/{subscription}/cancel', [SubscriptionController::class, 'cancel']);
-        Route::get('/me/entitlements', [SubscriptionController::class, 'entitlements']);
-        Route::get('/me/emergency-contacts', [PatientAdministrationController::class, 'emergencyContacts']);
-        Route::post('/me/emergency-contacts', [PatientAdministrationController::class, 'storeEmergencyContact']);
-        Route::patch('/me/emergency-contacts/{contact}', [PatientAdministrationController::class, 'updateEmergencyContact']);
-        Route::delete('/me/emergency-contacts/{contact}', [PatientAdministrationController::class, 'deleteEmergencyContact']);
-        Route::get('/me/family-members', [FamilyMemberController::class, 'index']);
-        Route::post('/me/family-members', [FamilyMemberController::class, 'store']);
-
-        Route::get('/me/earnings', [ClinicianEarningsController::class, 'earnings']);
-        Route::get('/me/settlements', [ClinicianEarningsController::class, 'settlements']);
-        Route::post('/me/settlement-requests', [ClinicianEarningsController::class, 'requestSettlement']);
-
-        Route::get('/me/consultations', [ConsultationController::class, 'index']);
-        Route::post('/consultations', [ConsultationController::class, 'store']);
-        Route::get('/specialists', [ConsultationSchedulingController::class, 'specialists']);
-        Route::get('/specialists/{clinician}/slots', [ConsultationSchedulingController::class, 'slots']);
-        Route::put('/me/availability', [ConsultationSchedulingController::class, 'updateAvailability']);
-        Route::post('/me/slot-holds', [ConsultationSchedulingController::class, 'holdSlot']);
-        Route::delete('/me/slot-holds/{slotHold}', [ConsultationSchedulingController::class, 'releaseSlot']);
-        Route::post('/consultations/{consultation}/cancel', [ConsultationController::class, 'cancel']);
-        Route::get('/admin/consultations', [ConsultationController::class, 'adminRequests']);
-        Route::get('/clinician/requests', [ConsultationController::class, 'clinicianRequests']);
-        Route::post('/consultations/{consultation}/accept', [ConsultationController::class, 'accept']);
-        Route::post('/consultations/{consultation}/decline', [ConsultationController::class, 'decline']);
-        Route::post('/admin/consultations/{consultation}/assign', [ConsultationController::class, 'assign']);
-
-        Route::post('/consultations/{consultation}/quote', [ConsultationWorkflowController::class, 'createQuote']);
-        Route::post('/consultations/{consultation}/simulate-payment-success', [ConsultationWorkflowController::class, 'simulatePaymentSuccess']);
-        Route::post('/consultations/{consultation}/simulate-video/start', [ConsultationWorkflowController::class, 'startVideoSession']);
-        Route::post('/consultations/{consultation}/simulate-video/end', [ConsultationWorkflowController::class, 'endVideoSession']);
-
-        Route::get('/consultations/{consultation}/report', [ClinicalReportController::class, 'show']);
-        Route::post('/consultations/{consultation}/report', [ClinicalReportController::class, 'store']);
-        Route::post('/consultations/{consultation}/report/sign', [ClinicalReportController::class, 'sign']);
-        Route::post('/consultations/{consultation}/report/release', [ClinicalReportController::class, 'release']);
-
-        Route::get('/facilities', [FacilityController::class, 'index']);
-        Route::get('/facilities/{facility}', [FacilityController::class, 'show']);
-        Route::get('/facilities/{facility}/clinicians', [FacilityController::class, 'facilityClinicians']);
-        Route::get('/me/facility-affiliations', [FacilityController::class, 'myAffiliations']);
-        Route::get('/facility/referrals', [FacilityController::class, 'staffReferrals']);
-        Route::get('/facility/referrals/{referral}', [FacilityController::class, 'staffReferral']);
-        Route::post('/emergencies', [EmergencyController::class, 'store'])->middleware('throttle:10,1');
-        Route::get('/me/emergencies', [EmergencyController::class, 'myCases']);
-        Route::get('/emergencies/{emergency}', [EmergencyController::class, 'show']);
-        Route::get('/clinician/emergencies', [EmergencyController::class, 'clinicianQueue']);
-        Route::post('/emergencies/{emergency}/acknowledge', [EmergencyController::class, 'acknowledge']);
-        Route::post('/emergencies/{emergency}/triage', [EmergencyController::class, 'triage']);
-        Route::post('/emergencies/{emergency}/resolve', [EmergencyController::class, 'resolve']);
-        Route::post('/referrals', [EmergencyController::class, 'createReferral']);
-        Route::get('/me/referrals', [EmergencyController::class, 'myReferrals']);
-        Route::post('/referrals/{referral}/transitions', [EmergencyController::class, 'transitionReferral']);
-
-        Route::get('/masters/{resource}', [CoreMasterController::class, 'index']);
-        Route::prefix('admin/masters')->group(function (): void {
-            Route::get('/{resource}', [CoreMasterController::class, 'adminIndex']);
-            Route::post('/{resource}', [CoreMasterController::class, 'store']);
-            Route::patch('/{resource}/{id}', [CoreMasterController::class, 'update']);
-            Route::patch('/{resource}/{id}/deactivate', [CoreMasterController::class, 'deactivate']);
+        Route::prefix('driver')->group(function (): void {
+            Route::get('profile', [DriverPortalController::class, 'profile'])->middleware('permission:view_own_profile');
+            Route::get('dashboard', [DriverPortalController::class, 'dashboard'])->middleware('permission:view_own_profile');
+            Route::get('lease', [DriverPortalController::class, 'lease'])->middleware('permission:view_own_profile');
+            Route::get('installments', [DriverPortalController::class, 'installments'])->middleware('permission:view_own_profile');
+            Route::get('payments', [DriverPortalController::class, 'payments'])->middleware('permission:view_own_payment_history');
+            Route::post('payments', [DriverPortalController::class, 'submitPayment'])->middleware('permission:submit_own_payment');
+            Route::get('alerts', [DriverPortalController::class, 'alerts'])->middleware('permission:view_own_profile');
+            Route::get('support-requests', [DriverPortalController::class, 'supportRequests'])->middleware('permission:view_own_profile');
+            Route::post('support-requests', [DriverPortalController::class, 'storeSupportRequest'])->middleware('permission:view_own_profile');
+            Route::get('support-requests/{supportRequest}/photo', [DriverPortalController::class, 'supportPhoto'])
+                ->middleware('permission:view_own_profile')
+                ->name('api.v1.driver.support-requests.photo');
         });
 
-        Route::get('/me/patient-profile', [PatientProfileController::class, 'show']);
-        Route::patch('/me/patient-profile', [PatientProfileController::class, 'update']);
-        Route::get('/me/medical-items', [MedicalItemController::class, 'index']);
-        Route::post('/me/medical-items', [MedicalItemController::class, 'store']);
-        Route::patch('/me/medical-items/{medicalItem}', [MedicalItemController::class, 'update']);
-        Route::delete('/me/medical-items/{medicalItem}', [MedicalItemController::class, 'archive']);
-        Route::get('/medical-item-types', [MedicalItemController::class, 'types']);
+        Route::get('agency', [AgencyWorkspaceController::class, 'show'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/roles', [AgencyStaffController::class, 'roles'])
+            ->middleware('permission:manage_agency_users');
+        Route::get('agency/users', [AgencyStaffController::class, 'index'])
+            ->middleware('permission:manage_agency_users');
+        Route::post('agency/users', [AgencyStaffController::class, 'store'])
+            ->middleware('permission:manage_agency_users');
+        Route::patch('agency/users/{user}', [AgencyStaffController::class, 'update'])
+            ->middleware('permission:manage_agency_users');
+        Route::get('agency/vehicles', [AgencyVehicleController::class, 'index'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/vehicles/{vehicle}', [AgencyVehicleController::class, 'show'])
+            ->middleware('permission:manage_drivers');
+        Route::patch('agency/vehicles/{vehicle}', [AgencyVehicleController::class, 'update'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/vehicle-quotations', [AgencyVehicleQuotationController::class, 'index'])
+            ->middleware('permission:manage_agency_users');
+        Route::get('agency/vehicle-quotations/{quotation}', [AgencyVehicleQuotationController::class, 'show'])
+            ->middleware('permission:manage_agency_users');
+        Route::post('agency/vehicle-quotations/{quotation}/approve', [AgencyVehicleQuotationController::class, 'approve'])
+            ->middleware('permission:manage_agency_users');
+        Route::post('agency/vehicle-quotations/{quotation}/reject', [AgencyVehicleQuotationController::class, 'reject'])
+            ->middleware('permission:manage_agency_users');
+        Route::get('agency/drivers', [AgencyWorkspaceController::class, 'drivers'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/drivers/{driver}', [AgencyWorkspaceController::class, 'driver'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/driver-applications', [DriverApplicationController::class, 'agencyIndex'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/driver-applications/{application}/attachment', [DriverApplicationController::class, 'attachmentForAgency'])
+            ->middleware('permission:manage_drivers')
+            ->name('api.v1.driver-applications.agency-attachment');
+        Route::post('agency/driver-applications/{application}/approve', [DriverApplicationController::class, 'approveForAgency'])
+            ->middleware('permission:manage_drivers');
+        Route::post('agency/driver-applications/{application}/reject', [DriverApplicationController::class, 'rejectForAgency'])
+            ->middleware('permission:manage_drivers');
+        Route::post('agency/driver-invitations', [DriverApplicationController::class, 'storeAgencyInvitation'])
+            ->middleware('permission:manage_drivers');
+        Route::post('agency/drivers/{driver}/lease', [AgencyDriverOperationsController::class, 'createLeaseForAgency'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/leases', [AgencyDriverOperationsController::class, 'leases'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/leases/{lease}', [AgencyDriverOperationsController::class, 'showLease'])
+            ->middleware('permission:manage_drivers');
+        Route::post('agency/leases/{lease}/complete', [AgencyDriverOperationsController::class, 'completeLease'])
+            ->middleware('permission:manage_drivers');
+        Route::get('agency/notifications', [AgencyNotificationController::class, 'index'])
+            ->middleware('permission:manage_collections');
+        Route::patch('agency/notifications/{notificationId}/read', [AgencyNotificationController::class, 'markAsRead'])
+            ->middleware('permission:manage_collections');
+        Route::get('agency/payments/pending', [AgencyDriverOperationsController::class, 'pendingPayments'])
+            ->middleware('permission:manage_collections');
+        Route::get('agency/installments/missed', [AgencyDriverOperationsController::class, 'missedInstallments'])
+            ->middleware('permission:manage_collections');
+        Route::post('agency/payments/{payment}/approve', [AgencyDriverOperationsController::class, 'approvePayment'])
+            ->middleware('permission:manage_collections');
+        Route::post('agency/payments/{payment}/reject', [AgencyDriverOperationsController::class, 'rejectPayment'])
+            ->middleware('permission:manage_collections');
+        Route::post('agency/drivers/{driver}/payments/record', [AgencyDriverOperationsController::class, 'recordCollectedPayment'])
+            ->middleware('permission:manage_collections');
+        Route::get('agency/driver-support-requests', [AgencyDriverOperationsController::class, 'supportRequests'])
+            ->middleware('permission:manage_drivers')
+            ->name('api.v1.agency.driver-support-requests.index');
+        Route::get('agency/driver-support-requests/{supportRequest}/photo', [AgencyDriverOperationsController::class, 'supportRequestPhoto'])
+            ->middleware('permission:manage_drivers')
+            ->name('api.v1.agency.driver-support-requests.photo');
+        Route::post('agency/driver-support-requests/{supportRequest}/close', [AgencyDriverOperationsController::class, 'closeSupportRequest'])
+            ->middleware('permission:manage_drivers');
 
-        Route::get('/me/devices', [DeviceController::class, 'myDevices']);
-        Route::get('/me/ecg-recordings', [EcgRecordingController::class, 'index']);
-        Route::get('/me/shared-ecg-recordings', [EcgRecordingController::class, 'sharedWithMe']);
-        Route::get('/me/ecg-share-grants', [EcgSharingController::class, 'index']);
-        Route::post('/me/ecg-recordings/{recording}/shares', [EcgSharingController::class, 'store']);
-        Route::post('/me/ecg-share-grants/{grant}/revoke', [EcgSharingController::class, 'revoke']);
-        Route::get('/me/ecg-share-grants/{grant}/access-history', [EcgSharingController::class, 'accessHistory']);
-        Route::post('/me/ecg-recordings', [EcgRecordingController::class, 'store'])->middleware('throttle:10,1');
-        Route::post('/me/ecg-recordings/{recording}/complete', [EcgRecordingController::class, 'complete'])->middleware('throttle:10,1');
-        Route::get('/me/ecg-recordings/{recording}', [EcgRecordingController::class, 'show']);
-        Route::get('/me/ecg-recordings/{recording}/waveform', [EcgRecordingController::class, 'download']);
-        Route::get('/me/ecg-recordings/{recording}/readable', [EcgRecordingController::class, 'downloadReadableCsv']);
-        Route::get('/consultations/{consultation}/ecg-recordings', [EcgRecordingController::class, 'consultationRecordings']);
-
-        Route::get('/admin/devices', [DeviceController::class, 'adminIndex']);
-        Route::post('/admin/devices', [DeviceController::class, 'store']);
-        Route::post('/admin/devices/{device}/assignments', [DeviceController::class, 'assignToPatient']);
-        Route::post('/admin/device-assignments/{assignment}/release', [DeviceController::class, 'releaseAssignment']);
-        Route::get('/admin/ecg-recordings', [EcgRecordingController::class, 'adminIndex']);
-        Route::get('/admin/emergencies', [EmergencyController::class, 'adminIndex']);
-        Route::get('/admin/referrals', [EmergencyController::class, 'adminReferrals']);
-        Route::get('/admin/facilities', [FacilityController::class, 'adminIndex']);
-        Route::post('/admin/facilities', [FacilityController::class, 'store']);
-        Route::get('/admin/facilities/{facility}', [FacilityController::class, 'adminShow']);
-        Route::patch('/admin/facilities/{facility}', [FacilityController::class, 'update']);
-        Route::post('/admin/facilities/{facility}/verify', [FacilityController::class, 'verify']);
-        Route::post('/admin/facilities/{facility}/deactivate', [FacilityController::class, 'deactivate']);
-        Route::post('/admin/facilities/{facility}/contacts', [FacilityController::class, 'addContact']);
-        Route::patch('/admin/facilities/{facility}/contacts/{contact}', [FacilityController::class, 'updateContact']);
-        Route::post('/admin/facility-contacts/{contact}/verify', [FacilityController::class, 'verifyContact']);
-        Route::put('/admin/facilities/{facility}/capabilities', [FacilityController::class, 'setCapabilities']);
-        Route::put('/admin/facilities/{facility}/hours', [FacilityController::class, 'saveHours']);
-        Route::post('/admin/facilities/{facility}/clinician-affiliations', [FacilityController::class, 'addAffiliation']);
-        Route::get('/admin/facilities/{facility}/clinician-affiliations', [FacilityController::class, 'adminAffiliations']);
-        Route::post('/admin/clinician-facility-affiliations/{affiliation}/end', [FacilityController::class, 'endAffiliation']);
-        Route::get('/admin/facilities/{facility}/staff', [FacilityController::class, 'staffIndex']);
-        Route::post('/admin/facilities/{facility}/staff', [FacilityController::class, 'addStaff']);
-        Route::post('/admin/facility-staff/{assignment}/revoke', [FacilityController::class, 'revokeStaff']);
-
-        Route::get('/me/clinician-application', [ClinicianOnboardingController::class, 'myApplication']);
-        Route::put('/me/clinician-application', [ClinicianOnboardingController::class, 'saveProfile']);
-        Route::post('/me/clinician-application/submit', [ClinicianOnboardingController::class, 'submitApplication']);
-        Route::post('/me/clinician-credentials', [ClinicianOnboardingController::class, 'storeCredential'])->middleware('throttle:10,1');
-        Route::post('/me/clinician-credentials/{credential}/revisions', [ClinicianOnboardingController::class, 'addCredentialRevision'])->middleware('throttle:10,1');
-        Route::get('/me/clinician-credentials/{credential}/revisions/{revision}/document', [ClinicianOnboardingController::class, 'downloadRevision']);
-
-        Route::get('/admin/clinician-applications', [ClinicianOnboardingController::class, 'adminApplications']);
-        Route::get('/admin/clinician-applications/{clinician}', [ClinicianOnboardingController::class, 'showAdminApplication']);
-        Route::get('/admin/clinician-credentials/{credential}/revisions/{revision}/document', [ClinicianOnboardingController::class, 'downloadRevision']);
-        Route::post('/admin/clinician-credentials/{credential}/review', [ClinicianOnboardingController::class, 'reviewCredential']);
-
-        Route::get('/admin/patients', [PatientAdministrationController::class, 'index']);
-        Route::post('/admin/patients', [PatientAdministrationController::class, 'store']);
-        Route::get('/admin/patients/{patient}', [PatientAdministrationController::class, 'show']);
-        Route::post('/admin/patients/{patient}/verify', [PatientAdministrationController::class, 'verify']);
-
-        Route::get('/admin/settlement-batches', [ClinicianEarningsController::class, 'adminIndex']);
-        Route::post('/admin/settlement-batches', [ClinicianEarningsController::class, 'createBatch']);
-        Route::post('/admin/settlement-batches/{batch}/approve', [ClinicianEarningsController::class, 'approve']);
-
-        Route::get('/admin/data-rights-requests', [PrivacyDataRightsController::class, 'adminIndex']);
-        Route::post('/admin/data-rights-requests/{dataRightsRequest}/verify-identity', [PrivacyDataRightsController::class, 'verifyIdentity']);
-        Route::post('/admin/data-rights-requests/{dataRightsRequest}/decide', [PrivacyDataRightsController::class, 'decide']);
-        Route::post('/admin/data-rights-requests/{dataRightsRequest}/complete', [PrivacyDataRightsController::class, 'complete']);
-
-        Route::get('/admin/policies', [PolicyController::class, 'index']);
-        Route::post('/admin/policies', [PolicyController::class, 'store']);
-        Route::patch('/admin/policies/{policy}', [PolicyController::class, 'updateDraft']);
-        Route::post('/admin/policies/{policy}/publish', [PolicyController::class, 'publish']);
+        Route::get('agencies', [AgencyController::class, 'index'])
+            ->middleware('permission:manage_agencies');
+        Route::get('agencies/{agency}', [AgencyController::class, 'show'])
+            ->middleware('permission:manage_agencies');
+        Route::patch('agencies/{agency}', [AdminAgencyManagementController::class, 'update'])
+            ->middleware('permission:manage_agencies');
+        Route::patch('agencies/{agency}/status', [AdminAgencyManagementController::class, 'updateStatus'])
+            ->middleware('permission:manage_agencies');
+        Route::get('agencies/{agency}/owner', [AdminAgencyManagementController::class, 'owner'])
+            ->middleware('permission:manage_agencies');
+        Route::patch('agencies/{agency}/owner', [AdminAgencyManagementController::class, 'updateOwner'])
+            ->middleware('permission:manage_agencies');
+        Route::post('agencies/{agency}/owner/password', [AdminAgencyManagementController::class, 'resetOwnerPassword'])
+            ->middleware('permission:manage_agencies');
+        Route::post('agencies/{agency}/driver-invitations', [DriverApplicationController::class, 'storeSuperadminInvitation'])
+            ->middleware('permission:manage_drivers');
+        Route::post('admin/agencies/{agency}/drivers/{driver}/lease', [AgencyDriverOperationsController::class, 'createLeaseForSuperadmin'])
+            ->middleware('permission:manage_drivers');
+        Route::get('admin/vehicles', [AdminVehicleController::class, 'index'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicle-stock', [AdminVehicleController::class, 'stock'])
+            ->middleware('permission:manage_agencies');
+        Route::post('admin/vehicles', [AdminVehicleController::class, 'store'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicle-quotations', [AdminVehicleQuotationController::class, 'index'])
+            ->middleware('permission:manage_agencies');
+        Route::post('admin/vehicle-quotations', [AdminVehicleQuotationController::class, 'store'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicle-quotations/{quotation}', [AdminVehicleQuotationController::class, 'show'])
+            ->middleware('permission:manage_agencies');
+        Route::post('admin/vehicle-quotations/{quotation}/send', [AdminVehicleQuotationController::class, 'send'])
+            ->middleware('permission:manage_agencies');
+        Route::post('admin/vehicle-quotations/{quotation}/cancel', [AdminVehicleQuotationController::class, 'cancel'])
+            ->middleware('permission:manage_agencies');
+        Route::post('admin/vehicles/{vehicle}/return', [AdminVehicleController::class, 'returnToInventory'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicles/{vehicle}', [AdminVehicleController::class, 'show'])
+            ->middleware('permission:manage_agencies');
+        Route::patch('admin/vehicles/{vehicle}', [AdminVehicleController::class, 'update'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicle-sales-orders', [AdminVehicleSalesOrderController::class, 'index'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/vehicle-sales-orders/{salesOrder}', [AdminVehicleSalesOrderController::class, 'show'])
+            ->middleware('permission:manage_agencies');
+        Route::get('admin/driver-applications', [DriverApplicationController::class, 'superadminIndex'])
+            ->middleware('permission:manage_drivers');
+        Route::get('admin/driver-applications/{application}/attachment', [DriverApplicationController::class, 'attachmentForSuperadmin'])
+            ->middleware('permission:manage_drivers')
+            ->name('api.v1.driver-applications.admin-attachment');
+        Route::post('admin/driver-applications/{application}/approve', [DriverApplicationController::class, 'approveForSuperadmin'])
+            ->middleware('permission:manage_drivers');
+        Route::post('admin/driver-applications/{application}/reject', [DriverApplicationController::class, 'rejectForSuperadmin'])
+            ->middleware('permission:manage_drivers');
+        Route::prefix('agent-applications')
+            ->name('api.v1.agent-applications.')
+            ->middleware('permission:review_applications')
+            ->group(function (): void {
+                Route::get('/', [AgentApplicationController::class, 'index'])->name('index');
+                Route::get('{application}', [AgentApplicationController::class, 'show'])->name('show');
+                Route::get('{application}/attachment', [AgentApplicationController::class, 'attachment'])->name('attachment');
+                Route::post('{application}/approve', [AgentApplicationController::class, 'approve'])->name('approve');
+                Route::post('{application}/reject', [AgentApplicationController::class, 'reject'])->name('reject');
+            });
     });
 });
