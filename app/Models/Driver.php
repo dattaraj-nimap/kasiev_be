@@ -9,12 +9,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Driver extends Model
 {
     /** @var list<string> */
-    protected $fillable = ['organisation_id', 'agency_id', 'user_id', 'region_id', 'driver_number', 'date_of_birth', 'gender', 'emergency_contact_name', 'emergency_contact_phone', 'driving_since', 'license_number', 'license_expires_at', 'address', 'license_document_path', 'license_document_name', 'verification_status', 'risk_level', 'notes', 'status'];
+    protected $hidden = ['license_document_path', 'license_document_name'];
+
+    /** @var list<string> */
+    protected $fillable = ['organisation_id', 'agency_id', 'user_id', 'region_id', 'driver_number', 'date_of_birth', 'gender', 'identity_type', 'licence_class', 'operating_use', 'operator_permit', 'permit_expiry', 'district', 'ward', 'emergency_contact_name', 'emergency_contact_phone', 'driving_since', 'license_number', 'license_expires_at', 'address', 'license_document_path', 'license_document_name', 'verification_status', 'risk_level', 'notes', 'status'];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['date_of_birth' => 'date', 'driving_since' => 'date', 'license_expires_at' => 'date'];
+        return ['date_of_birth' => 'date', 'driving_since' => 'date', 'license_expires_at' => 'date', 'permit_expiry' => 'date'];
     }
 
     /** @return BelongsTo<Organisation, $this> */

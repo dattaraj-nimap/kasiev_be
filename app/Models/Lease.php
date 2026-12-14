@@ -9,7 +9,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Lease extends Model
 {
     /** @var list<string> */
-    protected $fillable = ['organisation_id', 'agency_id', 'driver_id', 'vehicle_id', 'created_by_user_id', 'lease_number', 'total_amount', 'daily_installment', 'installment_count', 'start_date', 'end_date', 'delivered_at', 'status'];
+    protected $hidden = ['attachment_path', 'attachment_name'];
+
+    /** @var list<string> */
+    protected $fillable = ['organisation_id', 'agency_id', 'driver_id', 'vehicle_id', 'created_by_user_id', 'lease_number', 'name', 'plan', 'frequency', 'agreement_date', 'total_amount', 'deposit', 'daily_installment', 'installment_count', 'start_date', 'first_due_date', 'end_date', 'delivered_at', 'grace_days', 'method', 'rationale', 'disclosure_version', 'disclosure_date', 'fee_disclosure', 'ownership_terms', 'early_settlement', 'default_terms', 'notes', 'attachment_path', 'attachment_name', 'status'];
 
     /** @return array<string, string> */
     protected function casts(): array
@@ -20,6 +23,10 @@ class Lease extends Model
             'start_date' => 'date',
             'end_date' => 'date',
             'delivered_at' => 'date',
+            'first_due_date' => 'date',
+            'agreement_date' => 'date',
+            'disclosure_date' => 'date',
+            'deposit' => 'decimal:2',
         ];
     }
 

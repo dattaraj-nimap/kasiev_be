@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\V1\AdminVehicleSalesOrderController;
 use App\Http\Controllers\Api\V1\AgencyController;
 use App\Http\Controllers\Api\V1\AgencyDriverOperationsController;
 use App\Http\Controllers\Api\V1\AgencyNotificationController;
+use App\Http\Controllers\Api\V1\AgencyOperationsController;
 use App\Http\Controllers\Api\V1\AgencyStaffController;
 use App\Http\Controllers\Api\V1\AgencyVehicleController;
 use App\Http\Controllers\Api\V1\AgencyVehicleQuotationController;
@@ -45,6 +46,17 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_organisations');
         Route::get('admin/reports/arrears', [AdminReportsController::class, 'arrears'])
             ->middleware('permission:manage_organisations');
+
+        Route::get('workspace/options', [AgencyOperationsController::class, 'options']);
+        Route::get('workspace/{module}', [AgencyOperationsController::class, 'index']);
+        Route::post('workspace/{module}', [AgencyOperationsController::class, 'store']);
+        Route::get('workspace/{module}/{id}/pdf', [AgencyOperationsController::class, 'pdf'])->whereNumber('id');
+        Route::post('workspace/{module}/{id}/status', [AgencyOperationsController::class, 'status'])->whereNumber('id');
+        Route::get('workspace/{module}/{id}/attachment', [AgencyOperationsController::class, 'attachment'])
+            ->whereNumber('id')
+            ->name('api.v1.workspace.attachment');
+        Route::get('workspace/{module}/{id}', [AgencyOperationsController::class, 'show'])->whereNumber('id');
+        Route::patch('workspace/{module}/{id}', [AgencyOperationsController::class, 'update'])->whereNumber('id');
 
         Route::prefix('driver')->group(function (): void {
             Route::get('profile', [DriverPortalController::class, 'profile'])->middleware('permission:view_own_profile');

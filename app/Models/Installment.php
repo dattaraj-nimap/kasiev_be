@@ -8,12 +8,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class Installment extends Model
 {
     /** @var list<string> */
-    protected $fillable = ['lease_id', 'installment_number', 'due_date', 'amount', 'status', 'paid_at', 'reminder_sent_at'];
+    protected $fillable = ['lease_id', 'installment_number', 'name', 'due_date', 'expected_date', 'amount', 'notes', 'status', 'paid_at', 'reminder_sent_at'];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['due_date' => 'date', 'amount' => 'decimal:2', 'paid_at' => 'datetime', 'reminder_sent_at' => 'datetime'];
+        return ['due_date' => 'date', 'expected_date' => 'date', 'amount' => 'decimal:2', 'paid_at' => 'datetime', 'reminder_sent_at' => 'datetime'];
     }
 
     /** @return BelongsTo<Lease, $this> */
