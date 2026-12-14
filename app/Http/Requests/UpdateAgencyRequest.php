@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Region;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -37,12 +38,43 @@ class UpdateAgencyRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $aliases = [
+            'businessId' => 'business_id',
+            'taxId' => 'tax_id',
+            'license' => 'license_number',
+            'contactName' => 'contact_name',
+            'contact' => 'phone',
+            'onboardingDate' => 'onboarding_date',
+            'risk' => 'risk_level',
+        ];
+        $values = [];
+
+        foreach ($aliases as $frontendField => $apiField) {
+            if (! $this->exists($apiField) && $this->exists($frontendField)) {
+                $values[$apiField] = $this->input($frontendField);
+            }
+        }
+
+        if ($this->filled('region')) {
+            $region = trim((string) $this->input('region'));
+            $regionId = ctype_digit($region)
+                ? (int) $region
+                : Region::query()
+                    ->where('is_active', true)
+                    ->whereRaw('LOWER(name) = ?', [mb_strtolower($region)])
+                    ->value('id');
+
+            $values['region_id'] = $regionId ?? $region;
+        }
+
         if ($this->has('name')) {
-            $this->merge(['name' => trim((string) $this->input('name'))]);
+            $values['name'] = trim((string) $this->input('name'));
         }
 
         if ($this->filled('email')) {
-            $this->merge(['email' => mb_strtolower(trim((string) $this->input('email')))]);
+            $values['email'] = mb_strtolower(trim((string) $this->input('email')));
         }
+
+        $this->merge($values);
     }
 }

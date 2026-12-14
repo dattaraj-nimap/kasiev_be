@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Application;
+use App\Models\Region;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -17,9 +18,24 @@ class AgentApplicationResource extends JsonResource
     {
         /** @var Application $application */
         $application = $this->resource;
-        $details = $application->details ?? [];
-        $hasAttachment = isset($details['attachment_path']);
-        unset($details['attachment_path'], $details['attachment_name']);
+        $storedDetails = $application->details ?? [];
+        $hasAttachment = isset($storedDetails['attachment_path']);
+        $regionName = $storedDetails['region'] ?? Region::query()->whereKey($storedDetails['region_id'] ?? null)->value('name');
+        $details = [
+            'name' => $storedDetails['name'] ?? null,
+            'region' => $regionName,
+            'contact' => $storedDetails['contact'] ?? null,
+            'email' => $storedDetails['email'] ?? null,
+            'address' => $storedDetails['address'] ?? null,
+            'license' => $storedDetails['license'] ?? null,
+            'businessId' => $storedDetails['business_id'] ?? null,
+            'taxId' => $storedDetails['tax_id'] ?? null,
+            'contactName' => $storedDetails['contact_name'] ?? null,
+            'onboardingDate' => $storedDetails['onboarding_date'] ?? null,
+            'risk' => $storedDetails['risk_level'] ?? null,
+            'rating' => $storedDetails['rating'] ?? null,
+            'notes' => $storedDetails['notes'] ?? null,
+        ];
 
         return [
             'id' => $application->id,

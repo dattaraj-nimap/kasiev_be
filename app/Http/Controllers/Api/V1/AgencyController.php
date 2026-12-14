@@ -28,6 +28,7 @@ class AgencyController extends Controller
         return response()->json([
             'data' => $agencies->map(fn (Agency $agency): array => [
                 'id' => $agency->id,
+                'agentCode' => 'AGT-'.str_pad((string) $agency->id, 4, '0', STR_PAD_LEFT),
                 'name' => $agency->name,
                 'region' => $agency->region ? [
                     'id' => $agency->region->id,
