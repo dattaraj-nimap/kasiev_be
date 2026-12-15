@@ -8,6 +8,8 @@ use App\Http\Requests\UpdateVehicleRequest;
 use App\Http\Resources\VehicleResource;
 use App\Models\Organisation;
 use App\Models\Vehicle;
+use App\Models\VehicleManufacturer;
+use App\Models\VehicleModel;
 use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -98,6 +100,7 @@ class AdminVehicleController extends Controller
     {
         $organisation = $this->organisation();
         $values = $request->validated();
+        $values = $this->applyVehicleCatalogue($values);
         if (! empty($values['registration_number'])) {
             $this->ensureRegistrationIsAvailable($organisation->getKey(), $values['registration_number']);
         }
@@ -167,6 +170,7 @@ class AdminVehicleController extends Controller
     {
         $this->ensureVehicleBelongsToOrganisation($vehicle);
         $values = $request->validated();
+        $values = $this->applyVehicleCatalogue($values, $vehicle);
         abort_if($values === [], 422, 'Provide at least one vehicle field to update.');
 
         if (! empty($values['registration_number']) && $values['registration_number'] !== $vehicle->registration_number) {
@@ -264,6 +268,30 @@ class AdminVehicleController extends Controller
     private function ensureVehicleBelongsToOrganisation(Vehicle $vehicle): void
     {
         abort_unless($vehicle->organisation_id === Organisation::query()->value('id'), 404);
+    }
+
+    /** @param array<string, mixed> $values
+     *  @return array<string, mixed>
+     */
+    private function applyVehicleCatalogue(array $values, ?Vehicle $vehicle = null): array
+    {
+        if (isset($values['model_id'])) {
+            $model = VehicleModel::query()->where('active', true)->whereHas('manufacturer', fn (Builder $query) => $query->where('active', true))->with('manufacturer')->findOrFail($values['model_id']);
+            abort_if(isset($values['manufacturer_id']) && (int) $values['manufacturer_id'] !== (int) $model->manufacturer_id, 422, 'The selected vehicle model does not belong to the selected manufacturer.');
+            $values['manufacturer_id'] = $model->manufacturer_id;
+            $values['manufacturer'] = $model->manufacturer->name;
+            $values['model'] = $model->name;
+        } elseif (isset($values['manufacturer_id'])) {
+            $manufacturer = VehicleManufacturer::query()->where('active', true)->findOrFail($values['manufacturer_id']);
+            $values['manufacturer'] = $manufacturer->name;
+            if ($vehicle && (int) $vehicle->manufacturer_id !== (int) $manufacturer->id) {
+                $values['model_id'] = null;
+            }
+        } elseif (array_key_exists('model_id', $values) && $values['model_id'] === null) {
+            $values['manufacturer_id'] = null;
+        }
+
+        return $values;
     }
 
     private function ensureRegistrationIsAvailable(int $organisationId, string $registrationNumber, ?int $exceptVehicleId = null): void

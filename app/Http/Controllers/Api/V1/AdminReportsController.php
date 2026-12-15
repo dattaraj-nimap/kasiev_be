@@ -13,9 +13,43 @@ use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Request;
 
 class AdminReportsController extends Controller
 {
+    /** Data source for the Reports UI selector and shared preview table. */
+    public function screen(Request $request, string $type): JsonResponse
+    {
+        abort_unless(in_array($type, ['collections', 'arrears', 'agreements', 'agents', 'vehicles', 'drivers'], true), 404);
+        $filters = $request->validate([
+            'search' => ['sometimes', 'string', 'max:150'], 'status' => ['sometimes', 'string', 'max:40'],
+            'region' => ['sometimes', 'string', 'max:100'], 'from' => ['sometimes', 'date_format:Y-m-d'],
+            'to' => ['sometimes', 'date_format:Y-m-d'], 'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $orgId = Organisation::query()->firstOrFail()->getKey();
+        $query = match ($type) {
+            'collections' => DB::table('payments')->leftJoin('drivers', 'drivers.id', '=', 'payments.driver_id')->leftJoin('users', 'users.id', '=', 'drivers.user_id')->leftJoin('regions', 'regions.id', '=', 'drivers.region_id')->where('payments.organisation_id', $orgId)->selectRaw("payments.id, CONCAT('PAY-', LPAD(payments.id, 3, '0')) as code, COALESCE(users.name, 'Unknown driver') as name, regions.name as region, payments.amount, payments.submitted_at as report_date, payments.status"),
+            'arrears' => DB::table('installments')->join('leases', 'leases.id', '=', 'installments.lease_id')->join('drivers', 'drivers.id', '=', 'leases.driver_id')->leftJoin('users', 'users.id', '=', 'drivers.user_id')->leftJoin('regions', 'regions.id', '=', 'drivers.region_id')->where('leases.organisation_id', $orgId)->where('installments.status', 'due')->whereDate('installments.due_date', '<', now()->toDateString())->selectRaw("installments.id, CONCAT('ARR-', LPAD(installments.id, 3, '0')) as code, COALESCE(users.name, 'Unknown driver') as name, regions.name as region, installments.amount, installments.due_date as report_date, installments.status"),
+            'agreements' => DB::table('leases')->join('drivers', 'drivers.id', '=', 'leases.driver_id')->leftJoin('users', 'users.id', '=', 'drivers.user_id')->leftJoin('regions', 'regions.id', '=', 'drivers.region_id')->where('leases.organisation_id', $orgId)->selectRaw("leases.id, leases.lease_number as code, COALESCE(users.name, 'Unknown driver') as name, regions.name as region, leases.total_amount as amount, leases.start_date as report_date, leases.status"),
+            'agents' => DB::table('applications')->leftJoin('agencies', 'agencies.id', '=', 'applications.agency_id')->where('applications.organisation_id', $orgId)->where('applications.type', 'agent')->selectRaw("applications.id, CONCAT('AGT-', LPAD(applications.id, 3, '0')) as code, COALESCE(agencies.name, JSON_UNQUOTE(JSON_EXTRACT(applications.details, '$.name')), 'Agent application') as name, NULL as region, 0 as amount, COALESCE(applications.submitted_at, applications.created_at) as report_date, applications.status"),
+            'vehicles' => DB::table('vehicles')->leftJoin('regions', 'regions.id', '=', 'vehicles.region_id')->where('vehicles.organisation_id', $orgId)->selectRaw("vehicles.id, vehicles.registration_number as code, CONCAT(COALESCE(vehicles.manufacturer, ''), ' ', vehicles.model, ' · ', vehicles.registration_number) as name, regions.name as region, COALESCE(vehicles.amount, 0) as amount, vehicles.created_at as report_date, vehicles.status"),
+            'drivers' => DB::table('drivers')->leftJoin('users', 'users.id', '=', 'drivers.user_id')->leftJoin('regions', 'regions.id', '=', 'drivers.region_id')->where('drivers.organisation_id', $orgId)->selectRaw("drivers.id, drivers.driver_number as code, COALESCE(users.name, drivers.driver_number, 'Driver') as name, regions.name as region, 0 as amount, drivers.created_at as report_date, drivers.verification_status as status"),
+        };
+        $query = DB::query()->fromSub($query, 'report_rows');
+        $query->when($filters['search'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w->where('code', 'like', '%'.$v.'%')->orWhere('name', 'like', '%'.$v.'%')))
+            ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
+            ->when($filters['region'] ?? null, fn ($q, $v) => $q->where('region', $v))
+            ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('report_date', '>=', $v))
+            ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('report_date', '<=', $v));
+        $rows = $query->orderByDesc('report_date')->paginate($filters['per_page'] ?? 25)->withQueryString();
+        return response()->json(['type' => $type, 'filters' => $filters, 'data' => collect($rows->items())->map(fn ($row): array => [
+            'id' => $row->id, 'code' => $row->code, 'name' => trim($row->name), 'region' => $row->region,
+            'amount' => number_format((float) $row->amount, 2, '.', ''), 'currency' => 'TZS',
+            'date' => $row->report_date, 'status' => $row->status,
+        ]), 'meta' => ['current_page' => $rows->currentPage(), 'last_page' => $rows->lastPage(), 'per_page' => $rows->perPage(), 'total' => $rows->total()]]);
+    }
+
     public function collections(AdminReportRequest $request): JsonResponse
     {
         $organisation = Organisation::query()->firstOrFail();

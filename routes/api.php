@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AdminAgencyManagementController;
+use App\Http\Controllers\Api\V1\AdminAuditController;
 use App\Http\Controllers\Api\V1\AdminDashboardController;
 use App\Http\Controllers\Api\V1\AdminInvoiceController;
 use App\Http\Controllers\Api\V1\AdminReportsController;
@@ -21,6 +22,8 @@ use App\Http\Controllers\Api\V1\DriverApplicationController;
 use App\Http\Controllers\Api\V1\DriverPortalController;
 use App\Http\Controllers\Api\V1\OrganisationController;
 use App\Http\Controllers\Api\V1\RegionController;
+use App\Http\Controllers\Api\V1\WorkspaceMasterController;
+use App\Http\Controllers\Api\V1\WorkspaceUserController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
@@ -42,12 +45,32 @@ Route::prefix('v1')->group(function (): void {
         Route::get('organisation', [OrganisationController::class, 'show']);
         Route::get('admin/dashboard', [AdminDashboardController::class, 'index'])
             ->middleware('permission:manage_organisations');
+        Route::get('admin/audit-events', [AdminAuditController::class, 'index'])
+            ->middleware('permission:manage_organisations');
+        Route::get('admin/audit-events/{id}', [AdminAuditController::class, 'show'])
+            ->whereNumber('id')->middleware('permission:manage_organisations');
+        Route::get('admin/reports/{type}', [AdminReportsController::class, 'screen'])
+            ->whereIn('type', ['collections', 'arrears', 'agreements', 'agents', 'vehicles', 'drivers'])
+            ->middleware('permission:manage_organisations');
         Route::get('admin/reports/collections', [AdminReportsController::class, 'collections'])
             ->middleware('permission:manage_organisations');
         Route::get('admin/reports/arrears', [AdminReportsController::class, 'arrears'])
             ->middleware('permission:manage_organisations');
+        Route::get('admin/masters/{master}', [WorkspaceMasterController::class, 'index'])
+            ->middleware('permission:manage_organisations');
+        Route::post('admin/masters/{master}', [WorkspaceMasterController::class, 'store'])
+            ->middleware('permission:manage_organisations');
+        Route::patch('admin/masters/{master}/{id}', [WorkspaceMasterController::class, 'update'])
+            ->whereNumber('id')->middleware('permission:manage_organisations');
 
         Route::get('workspace/options', [AgencyOperationsController::class, 'options']);
+        Route::get('workspace/users/options', [WorkspaceUserController::class, 'options']);
+        Route::get('workspace/users', [WorkspaceUserController::class, 'index']);
+        Route::post('workspace/users', [WorkspaceUserController::class, 'store']);
+        Route::get('workspace/users/{id}/pdf', [WorkspaceUserController::class, 'pdf'])->whereNumber('id');
+        Route::post('workspace/users/{id}/status', [WorkspaceUserController::class, 'status'])->whereNumber('id');
+        Route::get('workspace/users/{id}', [WorkspaceUserController::class, 'show'])->whereNumber('id');
+        Route::patch('workspace/users/{id}', [WorkspaceUserController::class, 'update'])->whereNumber('id');
         Route::get('workspace/{module}', [AgencyOperationsController::class, 'index']);
         Route::post('workspace/{module}', [AgencyOperationsController::class, 'store']);
         Route::get('workspace/{module}/{id}/pdf', [AgencyOperationsController::class, 'pdf'])->whereNumber('id');

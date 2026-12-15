@@ -1,0 +1,278 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\Agency;
+use App\Models\Membership;
+use App\Models\Region;
+use App\Models\Role;
+use App\Models\User;
+use App\Support\SimplePdfDocument;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
+
+class WorkspaceUserController extends Controller
+{
+    private const ROLES = ['superadmin', 'agent-admin-owner', 'agent-manager', 'collection-agent', 'driver'];
+
+    public function options(Request $request): JsonResponse
+    {
+        $context = $this->context($request);
+        $roles = $context['superadmin'] ? self::ROLES : ['agent-manager', 'collection-agent'];
+
+        return response()->json(['data' => [
+            'roles' => Role::query()->whereNull('organisation_id')->whereIn('slug', $roles)->orderBy('name')->get(['id', 'slug', 'name']),
+            'regions' => Region::query()->where('active', true)->orderBy('name')->get(['id', 'name']),
+            'agencies' => $context['superadmin'] ? Agency::query()->where('organisation_id', $context['organisation_id'])->where('status', 'active')->orderBy('name')->get(['id', 'name', 'region_id']) : [],
+        ]]);
+    }
+
+    public function index(Request $request): JsonResponse
+    {
+        $context = $this->context($request);
+        $filters = $request->validate([
+            'search' => ['sometimes', 'string', 'max:180'], 'status' => ['sometimes', 'in:draft,active,disabled'],
+            'role' => ['sometimes', Rule::in($context['superadmin'] ? self::ROLES : ['agent-admin-owner', 'agent-manager', 'collection-agent'])],
+            'region' => ['sometimes', 'string', 'max:150'], 'date_from' => ['sometimes', 'date_format:Y-m-d'],
+            'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'], 'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+        $memberships = Membership::query()->where('organisation_id', $context['organisation_id'])
+            ->when(! $context['superadmin'], fn (Builder $query) => $query->where('agency_id', $context['agency_id']))
+            ->with(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name'])
+            ->when($filters['search'] ?? null, fn (Builder $query, string $search) => $query->whereHas('user', fn (Builder $user) => $user->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%")->orWhere('employee_id', 'like', "%{$search}%")))
+            ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->whereHas('user', fn (Builder $user) => $user->where('status', $status)))
+            ->when($filters['role'] ?? null, fn (Builder $query, string $role) => $query->whereHas('roles', fn (Builder $roles) => $roles->where('slug', $role)))
+            ->when($filters['region'] ?? null, fn (Builder $query, string $region) => $query->whereHas('user.region', fn (Builder $regions) => $regions->where('name', $region)))
+            ->when($filters['date_from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('joined_at', '>=', $date))
+            ->when($filters['date_to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('joined_at', '<=', $date))
+            ->whereHas('roles', fn (Builder $query) => $query->whereIn('slug', $context['superadmin'] ? self::ROLES : ['agent-admin-owner', 'agent-manager', 'collection-agent']))
+            ->orderByDesc('id')->paginate($filters['per_page'] ?? 15)->withQueryString();
+
+        $memberships->getCollection()->transform(fn (Membership $membership): array => $this->resource($membership));
+
+        return response()->json($memberships);
+    }
+
+    public function show(Request $request, int $id): JsonResponse
+    {
+        $context = $this->context($request);
+        $membership = $this->membershipQuery($context)->with(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name'])->findOrFail($id);
+
+        return response()->json(['data' => $this->resource($membership, true)]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $context = $this->context($request);
+        $values = $this->validateUser($request, $context, true);
+        $role = Role::query()->whereNull('organisation_id')->where('slug', $values['role'])->firstOrFail();
+        $agency = $this->agencyForRole($context, $values);
+        $region = Region::query()->where('name', $values['region'])->where('active', true)->firstOrFail();
+
+        $membership = DB::transaction(function () use ($request, $context, $values, $role, $agency, $region): Membership {
+            $user = User::query()->create([
+                'name' => $values['name'], 'email' => mb_strtolower($values['email']), 'phone' => $values['contact'] ?? null,
+                'password' => Hash::make($values['password']), 'status' => 'draft', 'preferred_locale' => $this->locale($values['preferredLanguage'] ?? 'English'),
+                'first_name' => $values['firstName'] ?? null, 'last_name' => $values['lastName'] ?? null, 'employee_id' => $values['employeeId'] ?? null,
+                'organization' => $values['organization'] ?? null, 'department' => $values['department'] ?? null, 'job_title' => $values['jobTitle'] ?? null,
+                'branch' => $values['branch'] ?? null, 'manager' => $values['manager'] ?? null, 'timezone' => $values['timezone'] ?? null,
+                'region_id' => $region->id, 'mfa_status' => $values['mfa'] ?? 'Pending', 'account_locked' => ($values['locked'] ?? 'No') === 'Yes',
+                'last_login_at' => isset($values['lastLogin']) ? $values['lastLogin'].' 00:00:00' : null, 'start_date' => $values['startDate'] ?? null, 'notes' => $values['notes'] ?? null,
+            ]);
+            $membership = Membership::query()->create([
+                'user_id' => $user->id, 'organisation_id' => $context['organisation_id'], 'agency_id' => $agency?->id,
+                'status' => 'suspended', 'joined_at' => now(),
+            ]);
+            $membership->roles()->attach($role);
+            $this->audit($request, $context, $membership, 'workspace.user_created', ['role' => $role->slug]);
+
+            return $membership->load(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name']);
+        });
+
+        return response()->json(['message' => 'User account created in draft status.', 'data' => $this->resource($membership, true)], 201);
+    }
+
+    public function update(Request $request, int $id): JsonResponse
+    {
+        $context = $this->context($request);
+        $membership = $this->membershipQuery($context)->with(['user', 'roles'])->findOrFail($id);
+        $values = $this->validateUser($request, $context, false, $membership->user_id);
+        abort_if($values === [], 422, 'Provide at least one user field to update.');
+        $role = isset($values['role']) ? Role::query()->whereNull('organisation_id')->where('slug', $values['role'])->firstOrFail() : null;
+        $region = isset($values['region']) ? Region::query()->where('name', $values['region'])->where('active', true)->firstOrFail() : null;
+
+        DB::transaction(function () use ($request, $context, $membership, $values, $role, $region): void {
+            $map = ['contact' => 'phone', 'firstName' => 'first_name', 'lastName' => 'last_name', 'employeeId' => 'employee_id', 'organization' => 'organization', 'department' => 'department', 'jobTitle' => 'job_title', 'branch' => 'branch', 'manager' => 'manager', 'timezone' => 'timezone', 'mfa' => 'mfa_status', 'startDate' => 'start_date', 'notes' => 'notes'];
+            $changes = [];
+            foreach (['name', 'email'] as $field) {
+                if (array_key_exists($field, $values)) {
+                    $changes[$field] = $field === 'email' ? mb_strtolower($values[$field]) : $values[$field];
+                }
+            }
+            foreach ($map as $input => $column) {
+                if (array_key_exists($input, $values)) {
+                    $changes[$column] = $values[$input];
+                }
+            }
+            if ($region) {
+                $changes['region_id'] = $region->id;
+            }
+            if (array_key_exists('locked', $values)) {
+                $changes['account_locked'] = $values['locked'] === 'Yes';
+            }
+            if (array_key_exists('lastLogin', $values)) {
+                $changes['last_login_at'] = $values['lastLogin'] ? $values['lastLogin'].' 00:00:00' : null;
+            }
+            if (array_key_exists('preferredLanguage', $values)) {
+                $changes['preferred_locale'] = $this->locale($values['preferredLanguage']);
+            }
+            $membership->user->update($changes);
+            if ($role) {
+                $membership->roles()->sync([$role->id]);
+            }
+            $this->audit($request, $context, $membership, 'workspace.user_updated', ['fields' => array_keys($values)]);
+        });
+
+        return response()->json(['message' => 'User account updated.', 'data' => $this->resource($membership->fresh()->load(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name']), true)]);
+    }
+
+    public function status(Request $request, int $id): JsonResponse
+    {
+        $context = $this->context($request);
+        $values = $request->validate(['action' => ['required', Rule::in(['active', 'disabled'])], 'note' => ['nullable', 'string', 'max:700']]);
+        $membership = $this->membershipQuery($context)->with(['user', 'roles'])->findOrFail($id);
+        abort_if($membership->user->is($request->user()) && $values['action'] === 'disabled', 409, 'You cannot disable your own account.');
+        if ($values['action'] === 'active' && $membership->roles->contains('slug', 'driver')) {
+            abort_unless($membership->user->driverProfiles()->where('status', 'active')->exists(), 409, 'A driver profile must exist before activating a driver account.');
+        }
+
+        DB::transaction(function () use ($request, $context, $membership, $values): void {
+            $active = $values['action'] === 'active';
+            $membership->user->update(['status' => $active ? 'active' : 'disabled']);
+            $membership->update(['status' => $active ? 'active' : 'suspended']);
+            $this->audit($request, $context, $membership, 'workspace.user_'.$values['action'], ['note' => $values['note'] ?? null]);
+        });
+
+        return response()->json(['message' => 'User status updated.', 'data' => $this->resource($membership->fresh()->load(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name']), true)]);
+    }
+
+    public function pdf(Request $request, int $id): Response
+    {
+        $context = $this->context($request);
+        $membership = $this->membershipQuery($context)->with(['user.region:id,name', 'roles:id,slug,name'])->findOrFail($id);
+        $data = $this->resource($membership, true);
+        $lines = ['User account', 'ID: '.$data['id'], 'Name: '.$data['name'], 'Email: '.$data['email'], 'Role: '.$data['role'], 'Region: '.$data['region'], 'Contact: '.$data['contact'], 'Status: '.$data['status']];
+        foreach (['employeeId', 'organization', 'department', 'jobTitle', 'branch', 'manager', 'timezone', 'preferredLanguage', 'mfa', 'lastLogin', 'locked', 'startDate', 'notes'] as $field) {
+            $lines[] = ucfirst($field).': '.($data[$field] ?? '');
+        }
+
+        return SimplePdfDocument::download('user-'.$data['id'].'.pdf', $lines);
+    }
+
+    private function validateUser(Request $request, array $context, bool $creating, ?int $userId = null): array
+    {
+        $roles = $context['superadmin'] ? self::ROLES : ['agent-manager', 'collection-agent'];
+        $rules = [
+            'name' => [$creating ? 'required' : 'sometimes', 'string', 'max:180'],
+            'email' => [$creating ? 'required' : 'sometimes', 'email', 'max:255', Rule::unique('users', 'email')->ignore($userId)],
+            'role' => [$creating ? 'required' : 'sometimes', Rule::in($roles)],
+            'region' => [$creating ? 'required' : 'sometimes', 'string', 'max:150', Rule::exists('regions', 'name')->where('active', true)],
+            'contact' => ['sometimes', 'nullable', 'string', 'max:30'], 'firstName' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'lastName' => ['sometimes', 'nullable', 'string', 'max:150'], 'employeeId' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'organization' => ['sometimes', 'nullable', 'string', 'max:150'], 'department' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'jobTitle' => ['sometimes', 'nullable', 'string', 'max:150'], 'branch' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'manager' => ['sometimes', 'nullable', 'string', 'max:150'], 'timezone' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'preferredLanguage' => ['sometimes', Rule::in(['Kiswahili', 'English', 'Français'])], 'mfa' => ['sometimes', Rule::in(['Enrolled', 'Pending'])],
+            'lastLogin' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'locked' => ['sometimes', Rule::in(['No', 'Yes'])],
+            'startDate' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'notes' => ['sometimes', 'nullable', 'string', 'max:700'],
+        ];
+        if ($creating) {
+            $rules['password'] = ['required', 'confirmed', Password::min(12)];
+            $rules['password_confirmation'] = ['required', 'string'];
+        }
+
+        return $request->validate($rules);
+    }
+
+    private function agencyForRole(array $context, array $values): ?Agency
+    {
+        if ($values['role'] === 'superadmin') {
+            abort_unless($context['superadmin'], 403, 'Only a superadmin can create a superadmin account.');
+
+            return null;
+        }
+        if (! $context['superadmin']) {
+            return Agency::query()->whereKey($context['agency_id'])->firstOrFail();
+        }
+        $agencyName = trim((string) ($values['organization'] ?? ''));
+        abort_if($agencyName === '', 422, 'organization must identify the agency for this role.');
+
+        return Agency::query()->where('organisation_id', $context['organisation_id'])->where('status', 'active')->where('name', $agencyName)->firstOrFail();
+    }
+
+    private function context(Request $request): array
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $memberships = $user->memberships()->where('status', 'active')->with(['roles'])->get();
+        $superadmin = $memberships->first(fn (Membership $membership): bool => $membership->roles->contains('slug', 'superadmin'));
+        if ($superadmin) {
+            return ['organisation_id' => $superadmin->organisation_id, 'agency_id' => null, 'superadmin' => true];
+        }
+        $membership = $memberships->first(fn (Membership $item): bool => $item->agency_id !== null && $item->roles->flatMap->permissions->contains('code', 'manage_agency_users'));
+        abort_unless($membership?->agency_id, 403, 'An active agency membership with user management permission is required.');
+
+        return ['organisation_id' => $membership->organisation_id, 'agency_id' => $membership->agency_id, 'superadmin' => false];
+    }
+
+    private function membershipQuery(array $context): Builder
+    {
+        return Membership::query()->where('organisation_id', $context['organisation_id'])
+            ->when(! $context['superadmin'], fn (Builder $query) => $query->where('agency_id', $context['agency_id']));
+    }
+
+    private function resource(Membership $membership, bool $includeAudit = false): array
+    {
+        $user = $membership->user;
+        $role = $membership->roles->first();
+        $data = [
+            'id' => $user->id, 'membership_id' => $membership->id, 'code' => 'USR-'.str_pad((string) $user->id, 6, '0', STR_PAD_LEFT),
+            'name' => $user->name, 'email' => $user->email, 'role' => $role?->slug, 'region' => $user->region?->name,
+            'contact' => $user->phone, 'firstName' => $user->first_name, 'lastName' => $user->last_name, 'employeeId' => $user->employee_id,
+            'organization' => $user->organization, 'department' => $user->department, 'jobTitle' => $user->job_title, 'branch' => $user->branch,
+            'manager' => $user->manager, 'timezone' => $user->timezone, 'preferredLanguage' => $user->preferred_locale === 'sw' ? 'Kiswahili' : ($user->preferred_locale === 'fr' ? 'Français' : 'English'),
+            'mfa' => $user->mfa_status, 'lastLogin' => $user->last_login_at?->toDateString(), 'locked' => $user->account_locked ? 'Yes' : 'No',
+            'startDate' => $user->start_date?->toDateString(), 'status' => $user->status, 'notes' => $user->notes,
+            'agency_id' => $membership->agency_id, 'agency' => $membership->agency?->name,
+        ];
+        if ($includeAudit) {
+            $data['audit'] = DB::table('audit_events')->where('subject_type', Membership::class)->where('subject_id', $membership->id)->orderBy('id')->get()->map(fn (object $event): array => ['date' => $event->created_at, 'actor' => User::query()->whereKey($event->actor_id)->value('name'), 'action' => $event->event, 'notes' => data_get(json_decode($event->metadata ?? '{}', true), 'note')])->all();
+        }
+
+        return $data;
+    }
+
+    private function locale(string $language): string
+    {
+        return match ($language) {
+            'Kiswahili' => 'sw', 'Français' => 'fr', default => 'en',
+        };
+    }
+
+    private function audit(Request $request, array $context, Membership $membership, string $event, array $metadata): void
+    {
+        DB::table('audit_events')->insert([
+            'organisation_id' => $context['organisation_id'], 'agency_id' => $membership->agency_id,
+            'actor_id' => $request->user()->id, 'event' => $event, 'subject_type' => Membership::class,
+            'subject_id' => $membership->id, 'metadata' => json_encode($metadata, JSON_THROW_ON_ERROR),
+            'ip_address' => $request->ip(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+}

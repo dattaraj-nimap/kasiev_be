@@ -21,7 +21,9 @@ class UpdateVehicleRequest extends FormRequest
         return [
             'registration_number' => ['sometimes', 'nullable', 'string', 'max:40'],
             'manufacturer' => ['sometimes', 'nullable', 'string', 'max:120'],
-            'model' => ['sometimes', 'required', 'string', 'max:120'],
+            'manufacturer_id' => ['sometimes', 'nullable', 'integer', Rule::exists('vehicle_manufacturers', 'id')->where('active', true)],
+            'model_id' => ['sometimes', 'nullable', 'integer', Rule::exists('vehicle_models', 'id')->where('active', true)],
+            'model' => ['sometimes', 'required_without:model_id', 'nullable', 'string', 'max:120'],
             'vin' => ['sometimes', 'nullable', 'string', 'max:80'],
             'color' => ['sometimes', 'nullable', 'string', 'max:50'],
             'name' => ['sometimes', 'required', 'string', 'max:150'],

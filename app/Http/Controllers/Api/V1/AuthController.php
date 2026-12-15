@@ -27,7 +27,7 @@ class AuthController extends Controller
             ->exists() ?? false;
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)
-            || $user->status !== 'active' || ! $hasDriverRole) {
+            || $user->status !== 'active' || $user->account_locked || ! $hasDriverRole) {
             throw ValidationException::withMessages(['email' => ['The provided driver credentials are incorrect.']]);
         }
 
@@ -63,7 +63,7 @@ class AuthController extends Controller
 
         $user = User::query()->where('email', strtolower($credentials['email']))->first();
 
-        if (! $user || ! Hash::check($credentials['password'], $user->password) || $user->status !== 'active') {
+        if (! $user || ! Hash::check($credentials['password'], $user->password) || $user->status !== 'active' || $user->account_locked) {
             throw ValidationException::withMessages(['email' => ['The provided credentials are incorrect.']]);
         }
 

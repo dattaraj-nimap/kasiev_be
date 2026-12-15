@@ -31,7 +31,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class AgencyOperationsController extends Controller
 {
-    private const MODULES = ['agreements', 'arrears', 'clearance', 'contracts', 'drivers', 'handovers', 'installments', 'payments', 'reconciliation'];
+    private const MODULES = ['agreements', 'arrears', 'clearance', 'contracts', 'drivers', 'handovers', 'installments', 'payments', 'reconciliation', 'support'];
 
     public function options(Request $request): JsonResponse
     {
@@ -60,6 +60,11 @@ class AgencyOperationsController extends Controller
             'handover_vehicles' => Vehicle::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->where('status', 'assigned')->orderBy('registration_number')->get(['id', 'agency_id', 'registration_number', 'manufacturer', 'model']),
             'payments' => Payment::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->whereIn('status', ['received', 'paid'])->orderByDesc('id')->get(['id', 'agency_id', 'reference', 'amount', 'payment_method', 'status'])->map(fn (Payment $payment): array => ['id' => $payment->id, 'agency_id' => $payment->agency_id, 'name' => 'PAY-'.$payment->id.' · TZS '.number_format((float) $payment->amount, 0).' ('.$payment->reference.')', 'reference' => $payment->reference, 'amount' => $payment->amount, 'channel' => $payment->channel ?? $payment->payment_method, 'status' => $payment->status]),
             'invoices' => Invoice::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->get(['id', 'agency_id', 'invoice_number', 'total_amount']),
+            'support_categories' => DB::table('support_categories')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
+            'regions' => DB::table('regions')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
+            'districts' => DB::table('districts')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
+            'vehicle_manufacturers' => DB::table('vehicle_manufacturers')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
+            'vehicle_models' => DB::table('vehicle_models')->join('vehicle_manufacturers', 'vehicle_manufacturers.id', '=', 'vehicle_models.manufacturer_id')->where('vehicle_models.active', true)->where('vehicle_manufacturers.active', true)->orderBy('vehicle_models.name')->get(['vehicle_models.id', 'vehicle_models.manufacturer_id', 'vehicle_models.name', 'vehicle_models.active']),
             'agent_applications' => $context['superadmin'] ? Application::query()->where('organisation_id', $context['organisation_id'])->where('type', 'agent')->with('agency:id,name')->orderByDesc('id')->get()->map(fn (Application $application): array => ['id' => $application->id, 'agency_id' => $application->agency_id, 'name' => data_get($application->details, 'name'), 'email' => data_get($application->details, 'email'), 'region' => data_get($application->details, 'region'), 'status' => $application->status, 'agency' => $application->agency?->name]) : [],
         ]]);
     }
@@ -75,6 +80,7 @@ class AgencyOperationsController extends Controller
             'plan' => ['sometimes', 'string', 'max:60'], 'channel' => ['sometimes', 'string', 'max:60'],
             'date_from' => ['sometimes', 'date_format:Y-m-d'], 'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'category_id' => ['sometimes', 'integer'], 'category' => ['sometimes', 'string', 'max:150'],
         ]);
         $agencyId = $context['agency_id'] ?? ($filters['agency_id'] ?? null);
         if (! $context['superadmin']) {
@@ -90,6 +96,7 @@ class AgencyOperationsController extends Controller
             'contracts' => DB::table('agent_contracts')->where('organisation_id', $context['organisation_id'])->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status))->when($filters['region'] ?? null, fn ($q, string $region) => $q->whereIn('application_id', Application::query()->where('organisation_id', $context['organisation_id'])->where('type', 'agent')->where('details->region', $region)->select('id')))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('code', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")->orWhere('version', 'like', "%{$search}%")))->orderByDesc('date'),
             'handovers' => DB::table('handover_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn ($q, string $region) => $q->whereIn('agency_id', Agency::query()->whereHas('region', fn (Builder $r) => $r->where('name', $region))->select('id')))->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status))->when($filters['condition'] ?? null, fn ($q, string $condition) => $q->where('condition', $condition))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('code', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")->orWhere('charger', 'like', "%{$search}%")))->orderByDesc('date'),
             'reconciliation' => DB::table('reconciliation_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn ($q, string $region) => $q->whereIn('agency_id', Agency::query()->whereHas('region', fn (Builder $r) => $r->where('name', $region))->select('id')))->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status))->when($filters['channel'] ?? null, fn ($q, string $channel) => $q->where('payment_channel', $channel))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('code', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")->orWhere('statement', 'like', "%{$search}%")->orWhere('external_reference', 'like', "%{$search}%")))->orderByDesc('date'),
+            'support' => DB::table('support_tickets')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status))->when($filters['priority'] ?? null, fn ($q, string $priority) => $q->where('priority', $priority))->when($filters['category_id'] ?? null, fn ($q, int $categoryId) => $q->where('category_id', $categoryId))->when($filters['category'] ?? null, fn ($q, string $category) => $q->whereIn('category_id', DB::table('support_categories')->where('name', $category)->select('id')))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('code', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")->orWhere('contact', 'like', "%{$search}%")->orWhere('assignee', 'like', "%{$search}%")))->orderByDesc('due_date'),
             'drivers' => Driver::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->with(['agency:id,name', 'user:id,name,email,phone', 'region:id,name'])->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status))->when($filters['search'] ?? null, fn (Builder $q, string $search) => $q->where(fn (Builder $s) => $s->where('driver_number', 'like', "%{$search}%")->orWhereHas('user', fn (Builder $u) => $u->where('name', 'like', "%{$search}%")->orWhere('phone', 'like', "%{$search}%"))))->latest('id'),
             'installments' => Installment::query()->whereHas('lease', fn (Builder $q) => $q->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $a) => $a->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn (Builder $a, string $region) => $a->whereHas('agency.region', fn (Builder $r) => $r->where('name', $region))))->with(['lease.agency:id,name', 'lease.driver.user:id,name,phone'])->when($filters['lease_id'] ?? null, fn (Builder $q, int $id) => $q->where('lease_id', $id))->when($filters['status'] ?? null, function (Builder $q, string $status): void {
                 if ($status === 'paid') {
@@ -108,13 +115,13 @@ class AgencyOperationsController extends Controller
         };
         if (isset($filters['date_from'])) {
             $column = match ($module) {
-                'agreements' => 'start_date', 'arrears' => 'due_date', 'clearance' => 'date', 'contracts' => 'date', 'handovers' => 'date', 'installments' => 'due_date', 'payments' => 'payment_date', 'reconciliation' => 'date', default => 'created_at'
+                'agreements' => 'start_date', 'arrears' => 'due_date', 'clearance' => 'date', 'contracts' => 'date', 'handovers' => 'date', 'installments' => 'due_date', 'payments' => 'payment_date', 'reconciliation' => 'date', 'support' => 'due_date', default => 'created_at'
             };
             $query->whereDate($column, '>=', $filters['date_from']);
         }
         if (isset($filters['date_to'])) {
             $column = match ($module) {
-                'agreements' => 'start_date', 'arrears' => 'due_date', 'clearance' => 'date', 'contracts' => 'date', 'handovers' => 'date', 'installments' => 'due_date', 'payments' => 'payment_date', 'reconciliation' => 'date', default => 'created_at'
+                'agreements' => 'start_date', 'arrears' => 'due_date', 'clearance' => 'date', 'contracts' => 'date', 'handovers' => 'date', 'installments' => 'due_date', 'payments' => 'payment_date', 'reconciliation' => 'date', 'support' => 'due_date', default => 'created_at'
             };
             $query->whereDate($column, '<=', $filters['date_to']);
         }
@@ -142,6 +149,9 @@ class AgencyOperationsController extends Controller
         if ($module === 'reconciliation') {
             $items = array_map(fn (object $row): array => $this->reconciliationResource((array) $row), $items);
         }
+        if ($module === 'support') {
+            $items = array_map(fn (object $row): array => $this->supportResource((array) $row), $items);
+        }
 
         return response()->json(['data' => $items, 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()], 'links' => ['first' => $page->url(1), 'last' => $page->url($page->lastPage()), 'prev' => $page->previousPageUrl(), 'next' => $page->nextPageUrl()]]);
     }
@@ -165,6 +175,7 @@ class AgencyOperationsController extends Controller
             'contracts' => $this->validateContract($request),
             'handovers' => $this->validateHandover($request),
             'reconciliation' => $this->validateReconciliation($request),
+            'support' => $this->validateSupport($request),
             'installments' => $request->validate(['leaseRef' => ['required', 'integer'], 'name' => ['required', 'string', 'max:150'], 'sequence' => ['required', 'integer', 'min:1', 'max:3660'], 'amount' => ['required', 'numeric', 'gt:0'], 'due' => ['required', 'date_format:Y-m-d'], 'expectedDate' => ['nullable', 'date_format:Y-m-d'], 'notes' => ['nullable', 'string', 'max:2000']]),
             'payments' => $request->validate(['leaseRef' => ['nullable', 'integer', 'required_without:saleRef'], 'saleRef' => ['nullable', 'integer', 'required_without:leaseRef'], 'name' => ['required', 'string', 'max:150'], 'payer' => ['nullable', 'string', 'max:150'], 'amount' => ['required', 'numeric', 'gt:0'], 'currency' => ['nullable', 'string', 'size:3'], 'date' => ['required', 'date_format:Y-m-d'], 'settledDate' => ['nullable', 'date_format:Y-m-d'], 'method' => ['nullable', 'string', 'max:60'], 'payment_method' => ['required', 'string', 'max:60'], 'reference' => ['required', 'string', 'max:120'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]),
             'drivers' => $request->validate(['name' => ['required', 'string', 'max:180'], 'email' => ['required', 'email', 'max:255'], 'contact' => ['required', 'string', 'max:30'], 'region_id' => ['required', 'integer', 'exists:regions,id'], 'address' => ['nullable', 'string', 'max:1000'], 'date_of_birth' => ['nullable', 'date_format:Y-m-d'], 'gender' => ['nullable', 'string', 'max:30'], 'identityType' => ['nullable', 'string', 'max:40'], 'license_number' => ['required', 'string', 'max:120'], 'licenceClass' => ['nullable', 'string', 'max:100'], 'license_expires_at' => ['nullable', 'date_format:Y-m-d'], 'verification' => ['nullable', 'in:pending,verified,rejected,Pending,Verified,Rejected'], 'operatingUse' => ['nullable', 'string', 'max:80'], 'operatorPermit' => ['nullable', 'string', 'max:100'], 'permitExpiry' => ['nullable', 'date_format:Y-m-d'], 'district' => ['nullable', 'string', 'max:100'], 'ward' => ['nullable', 'string', 'max:100'], 'emergency_contact_name' => ['nullable', 'string', 'max:180'], 'emergency_contact_phone' => ['nullable', 'string', 'max:30'], 'driving_since' => ['nullable', 'date_format:Y-m-d'], 'risk' => ['nullable', 'string', 'max:30'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]),
@@ -189,6 +200,9 @@ class AgencyOperationsController extends Controller
         }
         if ($module === 'reconciliation') {
             return $this->storeReconciliation($request, $agency, $context, $values);
+        }
+        if ($module === 'support') {
+            return $this->storeSupport($request, $agency, $context, $values);
         }
         if ($module === 'installments') {
             return $this->storeInstallment($agency, $context, $values);
@@ -217,6 +231,7 @@ class AgencyOperationsController extends Controller
             'contracts' => DB::table('agent_contracts')->where('organisation_id', $context['organisation_id'])->where('id', $id)->first(),
             'handovers' => DB::table('handover_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->where('id', $id)->first(),
             'reconciliation' => DB::table('reconciliation_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->where('id', $id)->first(),
+            'support' => DB::table('support_tickets')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->where('id', $id)->first(),
             'drivers' => Driver::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->with(['agency:id,name', 'user:id,name,email,phone', 'region:id,name'])->findOrFail($id),
             'installments' => Installment::query()->whereHas('lease', fn (Builder $q) => $q->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $a) => $a->where('agency_id', $agencyId)))->with(['lease.driver.user:id,name', 'lease.vehicle:id,registration_number'])->findOrFail($id),
             default => Payment::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->with(['lease:id,lease_number', 'invoice:id,invoice_number', 'driver.user:id,name,phone'])->findOrFail($id),
@@ -240,6 +255,9 @@ class AgencyOperationsController extends Controller
         }
         if ($module === 'reconciliation') {
             return response()->json(['data' => $this->reconciliationResource((array) $record)]);
+        }
+        if ($module === 'support') {
+            return response()->json(['data' => $this->supportResource((array) $record)]);
         }
         if ($record instanceof Lease) {
             return response()->json(['data' => (new LeaseResource($record))->resolve($request)]);
@@ -267,6 +285,7 @@ class AgencyOperationsController extends Controller
             'contracts' => $this->updateContract($request, $context, $id),
             'handovers' => $this->updateHandover($request, $context, $agency, $id),
             'reconciliation' => $this->updateReconciliation($request, $context, $agency, $id),
+            'support' => $this->updateSupport($request, $context, $agency, $id),
             'drivers' => $this->updateDriver($request, $context, $agency, $id),
             'installments' => $this->updateInstallment($request, $context, $agency, $id),
             'payments' => $this->updatePayment($request, $context, $agency, $id),
@@ -594,6 +613,72 @@ class AgencyOperationsController extends Controller
         return $record;
     }
 
+    private function validateSupport(Request $request): array
+    {
+        return $request->validate([
+            'name' => ['required', 'string', 'max:150'], 'category_id' => ['required', 'integer', 'exists:support_categories,id'],
+            'contact' => ['required', 'string', 'max:30'], 'due' => ['required', 'date_format:Y-m-d'],
+            'priority' => ['nullable', 'in:Low,Medium,High,Critical'], 'source' => ['nullable', 'string', 'max:150'],
+            'assignee' => ['nullable', 'string', 'max:150'], 'response' => ['nullable', 'string', 'max:700'],
+            'resolvedDate' => ['nullable', 'date_format:Y-m-d'], 'notes' => ['nullable', 'string', 'max:700'],
+            'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
+        ]);
+    }
+
+    private function storeSupport(Request $request, Agency $agency, array $context, array $values): JsonResponse
+    {
+        abort_unless(DB::table('support_categories')->where('id', $values['category_id'])->where('active', true)->exists(), 422, 'Select an active support category.');
+        $id = DB::table('support_tickets')->insertGetId([
+            'organisation_id' => $context['organisation_id'], 'agency_id' => $agency->id, 'category_id' => $values['category_id'],
+            'created_by_user_id' => $request->user()->id, 'code' => 'SUP-'.str_pad((string) ((int) DB::table('support_tickets')->max('id') + 1), 6, '0', STR_PAD_LEFT),
+            'name' => $values['name'], 'contact' => $values['contact'], 'due_date' => $values['due'], 'priority' => $values['priority'] ?? 'Medium',
+            'source' => $values['source'] ?? null, 'assignee' => $values['assignee'] ?? null, 'response' => $values['response'] ?? null,
+            'resolved_date' => $values['resolvedDate'] ?? null, 'notes' => $values['notes'] ?? null,
+            'attachment_path' => $request->file('attachment')?->store('support-documents', 'local'),
+            'attachment_name' => $request->file('attachment')?->getClientOriginalName(), 'status' => 'open',
+            'audit' => json_encode([['date' => now()->toDateTimeString(), 'actor' => $request->user()->name, 'action' => 'support.opened', 'before' => '—', 'after' => 'open', 'notes' => $values['notes'] ?? null]]),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return response()->json(['message' => 'Support ticket created.', 'data' => $this->supportResource((array) DB::table('support_tickets')->find($id))], 201);
+    }
+
+    private function updateSupport(Request $request, array $context, ?Agency $agency, int $id): array
+    {
+        $values = $this->validateSupport($request);
+        $record = DB::table('support_tickets')->where('organisation_id', $context['organisation_id'])->when($agency, fn ($q) => $q->where('agency_id', $agency->id))->find($id);
+        abort_unless($record, 404);
+        abort_if($record->status === 'complete', 409, 'Completed support tickets cannot be edited.');
+        abort_unless(DB::table('support_categories')->where('id', $values['category_id'])->where('active', true)->exists(), 422, 'Select an active support category.');
+        $file = $request->file('attachment');
+        $audit = json_decode($record->audit ?? '[]', true) ?: [];
+        $audit[] = ['date' => now()->toDateTimeString(), 'actor' => $request->user()->name, 'action' => 'support.updated', 'before' => $record->status, 'after' => $record->status, 'notes' => $values['notes'] ?? null];
+        DB::table('support_tickets')->where('id', $id)->update([
+            'category_id' => $values['category_id'], 'name' => $values['name'], 'contact' => $values['contact'], 'due_date' => $values['due'],
+            'priority' => $values['priority'] ?? 'Medium', 'source' => $values['source'] ?? null, 'assignee' => $values['assignee'] ?? null,
+            'response' => $values['response'] ?? null, 'resolved_date' => $values['resolvedDate'] ?? null, 'notes' => $values['notes'] ?? null,
+            'attachment_path' => $file ? $file->store('support-documents', 'local') : $record->attachment_path,
+            'attachment_name' => $file?->getClientOriginalName() ?? $record->attachment_name, 'audit' => json_encode($audit), 'updated_at' => now(),
+        ]);
+        if ($file && $record->attachment_path) {
+            Storage::disk('local')->delete($record->attachment_path);
+        }
+
+        return $this->supportResource((array) DB::table('support_tickets')->find($id));
+    }
+
+    private function supportResource(array $record): array
+    {
+        $record['category'] = DB::table('support_categories')->where('id', $record['category_id'])->value('name');
+        $record['due'] = $record['due_date'];
+        $record['resolvedDate'] = $record['resolved_date'];
+        $record['attachment'] = ! empty($record['attachment_path']) ? ['available' => true, 'name' => $record['attachment_name'], 'download_url' => route('api.v1.workspace.attachment', ['module' => 'support', 'id' => $record['id']])] : null;
+        $record['audit'] = json_decode($record['audit'] ?? '[]', true) ?: [];
+        unset($record['attachment_path'], $record['attachment_name']);
+
+        return $record;
+    }
+
     private function updateDriver(Request $request, array $context, ?Agency $agency, int $id): Driver
     {
         $driver = Driver::query()->where('organisation_id', $context['organisation_id'])->when($agency, fn (Builder $q) => $q->where('agency_id', $agency->id))->with('user')->findOrFail($id);
@@ -753,6 +838,25 @@ class AgencyOperationsController extends Controller
 
             return response()->json(['message' => 'Reconciliation status updated.', 'data' => $this->reconciliationResource((array) DB::table('reconciliation_records')->find($id))]);
         }
+        if ($module === 'support') {
+            $record = DB::table('support_tickets')->where('organisation_id', $context['organisation_id'])->when($agency, fn ($q) => $q->where('agency_id', $agency->id))->find($id);
+            abort_unless($record, 404);
+            $next = match ($values['action']) {
+                'assigned' => 'assigned',
+                'complete' => 'complete',
+                default => throw new HttpException(422, 'Unsupported support ticket action.'),
+            };
+            abort_if($record->status === 'complete', 409, 'Completed support tickets cannot be changed.');
+            $audit = json_decode($record->audit ?? '[]', true) ?: [];
+            $audit[] = ['date' => now()->toDateTimeString(), 'actor' => $request->user()->name, 'action' => 'support.'.$next, 'before' => $record->status, 'after' => $next, 'notes' => $values['note'] ?? null];
+            $update = ['status' => $next, 'audit' => json_encode($audit), 'updated_at' => now()];
+            if ($next === 'complete') {
+                $update['resolved_date'] = $record->resolved_date ?: today()->toDateString();
+            }
+            DB::table('support_tickets')->where('id', $id)->update($update);
+
+            return response()->json(['message' => 'Support ticket status updated.', 'data' => $this->supportResource((array) DB::table('support_tickets')->find($id))]);
+        }
         if ($module === 'agreements') {
             $lease = Lease::query()->where('organisation_id', $context['organisation_id'])->when($agency, fn (Builder $q) => $q->where('agency_id', $agency->id))->findOrFail($id);
             if ($values['action'] === 'complete') {
@@ -821,6 +925,7 @@ class AgencyOperationsController extends Controller
                 ? data_get(json_decode(DB::table('handover_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->findOrFail($id)->gallery ?? '[]', true), $request->integer('gallery_index').'.path')
                 : DB::table('handover_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->findOrFail($id)->attachment_path,
             'reconciliation' => DB::table('reconciliation_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->findOrFail($id)->attachment_path,
+            'support' => DB::table('support_tickets')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->findOrFail($id)->attachment_path,
             'drivers' => $recordType === 'application'
                 ? data_get(Application::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->where('type', 'driver')->findOrFail($id)->details, 'attachment_path')
                 : Driver::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->findOrFail($id)->license_document_path,

@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class Vehicle extends Model
 {
     /** @var list<string> */
-    protected $fillable = ['organisation_id', 'agency_id', 'reserved_for_quotation_id', 'reserved_for_quotation_item_id', 'registration_number', 'manufacturer', 'model', 'vin', 'color', 'status', 'name', 'year', 'registration_state', 'registration_document_reference', 'vehicle_use', 'motor_kw', 'battery_serial', 'payload_kg', 'battery_percentage', 'odometer_km', 'condition', 'region_id', 'supplier', 'warranty_expiry', 'amount', 'notes', 'attachment_path', 'attachment_name', 'gallery_paths'];
+    protected $fillable = ['organisation_id', 'agency_id', 'reserved_for_quotation_id', 'reserved_for_quotation_item_id', 'registration_number', 'manufacturer', 'manufacturer_id', 'model', 'model_id', 'vin', 'color', 'status', 'name', 'year', 'registration_state', 'registration_document_reference', 'vehicle_use', 'motor_kw', 'battery_serial', 'payload_kg', 'battery_percentage', 'odometer_km', 'condition', 'region_id', 'supplier', 'warranty_expiry', 'amount', 'notes', 'attachment_path', 'attachment_name', 'gallery_paths'];
 
     /** @return array<string, string> */
     protected function casts(): array
@@ -28,6 +28,18 @@ class Vehicle extends Model
     public function region(): BelongsTo
     {
         return $this->belongsTo(Region::class);
+    }
+
+    /** @return BelongsTo<VehicleManufacturer, $this> */
+    public function vehicleManufacturer(): BelongsTo
+    {
+        return $this->belongsTo(VehicleManufacturer::class, 'manufacturer_id');
+    }
+
+    /** @return BelongsTo<VehicleModel, $this> */
+    public function vehicleModel(): BelongsTo
+    {
+        return $this->belongsTo(VehicleModel::class, 'model_id');
     }
 
     /** @return HasMany<Lease, $this> */

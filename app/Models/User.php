@@ -5,6 +5,7 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -16,7 +17,7 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     /** @var list<string> */
-    protected $fillable = ['name', 'email', 'phone', 'password', 'status', 'preferred_locale'];
+    protected $fillable = ['name', 'email', 'phone', 'password', 'status', 'preferred_locale', 'first_name', 'last_name', 'employee_id', 'organization', 'department', 'job_title', 'branch', 'manager', 'timezone', 'region_id', 'mfa_status', 'account_locked', 'start_date', 'notes'];
 
     /** @var list<string> */
     protected $hidden = ['password', 'remember_token'];
@@ -31,6 +32,9 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'account_locked' => 'boolean',
+            'start_date' => 'date',
+            'last_login_at' => 'datetime',
         ];
     }
 
@@ -38,6 +42,12 @@ class User extends Authenticatable
     public function memberships(): HasMany
     {
         return $this->hasMany(Membership::class);
+    }
+
+    /** @return BelongsTo<Region, $this> */
+    public function region(): BelongsTo
+    {
+        return $this->belongsTo(Region::class);
     }
 
     /** @return HasMany<Driver, $this> */

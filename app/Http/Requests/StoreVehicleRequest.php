@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreVehicleRequest extends FormRequest
 {
@@ -21,7 +22,9 @@ class StoreVehicleRequest extends FormRequest
             'name' => ['required', 'string', 'max:150'],
             'registration_number' => ['nullable', 'required_if:registration_state,Registered', 'string', 'max:40'],
             'manufacturer' => ['nullable', 'string', 'max:120'],
-            'model' => ['required', 'string', 'max:120'],
+            'manufacturer_id' => ['nullable', 'integer', Rule::exists('vehicle_manufacturers', 'id')->where('active', true)],
+            'model_id' => ['nullable', 'integer', Rule::exists('vehicle_models', 'id')->where('active', true)],
+            'model' => ['required_without:model_id', 'nullable', 'string', 'max:120'],
             'vin' => ['required', 'string', 'max:80'],
             'color' => ['nullable', 'string', 'max:50'],
             'year' => ['nullable', 'integer', 'min:2000', 'max:2035'],
