@@ -28,7 +28,7 @@ class StoreDriverLeaseRequest extends FormRequest
             'total_amount' => ['required', 'numeric', 'gt:0', 'max:999999999999.99'],
             'daily_installment' => ['required', 'numeric', 'gt:0', 'max:9999999999.99'],
             'installment_count' => ['required', 'integer', 'min:1', 'max:3660'],
-            'start_date' => ['required', 'date_format:Y-m-d'],
+            'start_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'delivered_at' => ['nullable', 'date_format:Y-m-d'],
         ];
     }

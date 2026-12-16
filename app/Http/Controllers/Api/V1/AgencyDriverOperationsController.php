@@ -16,7 +16,6 @@ use App\Models\Payment;
 use App\Models\SupportRequest;
 use App\Models\User;
 use App\Models\Vehicle;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -54,7 +53,7 @@ class AgencyDriverOperationsController extends Controller
     {
         $agency = $this->currentAgency($request, 'manage_drivers');
         $filters = $request->validate([
-            'status' => ['sometimes', 'in:active,completed'],
+            'status' => ['sometimes', 'in:pending,active,completed'],
             'driver_id' => ['sometimes', 'integer'],
             'search' => ['sometimes', 'string', 'max:180'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
@@ -353,7 +352,7 @@ class AgencyDriverOperationsController extends Controller
     private function createLease(Request $request, Agency $agency, Driver $driver): JsonResponse
     {
         abort_unless($driver->status === 'active', 409, 'Only active drivers can receive a lease.');
-        abort_if($driver->leases()->where('status', 'active')->exists(), 409, 'This driver already has an active lease.');
+        abort_if($driver->leases()->whereIn('status', ['pending', 'active'])->exists(), 409, 'This driver already has a pending or active lease.');
 
         $values = $request->validated();
         $totalCents = (int) round((float) $values['total_amount'] * 100);
@@ -377,15 +376,7 @@ class AgencyDriverOperationsController extends Controller
             abort_unless($agencyAssignment, 409, 'This vehicle has no active agency contract assignment.');
             $vehicle->update(['status' => 'assigned']);
 
-            $startDate = CarbonImmutable::createFromFormat('Y-m-d', $values['start_date']);
             $installmentCount = (int) $values['installment_count'];
-            $endDate = $startDate->addDays($installmentCount - 1);
-            abort_unless(
-                $startDate->greaterThanOrEqualTo($agencyAssignment->contract_start_date ?? $startDate)
-                    && ($agencyAssignment->contract_end_date === null || $endDate->lessThanOrEqualTo($agencyAssignment->contract_end_date)),
-                409,
-                'The lease dates must fall within the agency vehicle contract dates.',
-            );
             $lease = Lease::query()->create([
                 'organisation_id' => $agency->organisation_id,
                 'agency_id' => $agency->getKey(),
@@ -396,32 +387,19 @@ class AgencyDriverOperationsController extends Controller
                 'total_amount' => $values['total_amount'],
                 'daily_installment' => $values['daily_installment'],
                 'installment_count' => $installmentCount,
-                'start_date' => $startDate->toDateString(),
-                'end_date' => $endDate->toDateString(),
-                'delivered_at' => $values['delivered_at'] ?? null,
-                'status' => 'active',
+                'start_date' => null,
+                'first_due_date' => null,
+                'end_date' => null,
+                'delivered_at' => null,
+                'status' => 'pending',
             ]);
-
-            $installments = [];
-            for ($day = 0; $day < $installmentCount; $day++) {
-                $installments[] = [
-                    'lease_id' => $lease->getKey(),
-                    'installment_number' => $day + 1,
-                    'due_date' => $startDate->addDays($day)->toDateString(),
-                    'amount' => $values['daily_installment'],
-                    'status' => 'due',
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ];
-            }
-            Installment::query()->insert($installments);
             $this->recordAudit($request, 'driver.lease_assigned', $lease, ['driver_id' => $driver->getKey(), 'vehicle_id' => $vehicle->getKey()]);
 
             return $lease->load('vehicle');
         });
 
         return response()->json([
-            'message' => 'Vehicle and daily lease schedule assigned to the driver.',
+            'message' => 'Pending lease created. Complete the vehicle handover to activate the lease and start installments.',
             'data' => new LeaseResource($lease),
         ], 201);
     }

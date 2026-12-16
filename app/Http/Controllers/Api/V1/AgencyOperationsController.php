@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Actions\ActivatePendingLease;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\DriverResource;
 use App\Http\Resources\LeaseResource;
@@ -166,7 +167,7 @@ class AgencyOperationsController extends Controller
             'agreements' => $request->validate([
                 'driver_id' => ['required', 'integer'], 'vehicle_id' => ['required', 'integer'], 'lease_number' => ['required', 'string', 'max:80'], 'name' => ['required', 'string', 'max:150'],
                 'plan' => ['required', 'string', 'max:60'], 'frequency' => ['nullable', 'in:Daily,Weekly,Monthly'], 'installment_count' => ['required', 'integer', 'min:1', 'max:3660'],
-                'date' => ['nullable', 'date_format:Y-m-d'], 'due' => ['required', 'date_format:Y-m-d'], 'start_date' => ['required', 'date_format:Y-m-d'], 'delivered_at' => ['nullable', 'date_format:Y-m-d'],
+                'date' => ['nullable', 'date_format:Y-m-d'], 'due' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'start_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'delivered_at' => ['nullable', 'date_format:Y-m-d'],
                 'total_amount' => ['required', 'numeric', 'gt:0'], 'deposit' => ['nullable', 'numeric', 'min:0'], 'daily_installment' => ['required', 'numeric', 'gt:0'], 'graceDays' => ['nullable', 'integer', 'min:0', 'max:90'], 'method' => ['nullable', 'string', 'max:60'], 'rationale' => ['nullable', 'string', 'max:150'],
                 'disclosureVersion' => ['nullable', 'string', 'max:100'], 'disclosureDate' => ['nullable', 'date_format:Y-m-d'], 'feeDisclosure' => ['nullable', 'string', 'max:4000'], 'ownershipTerms' => ['nullable', 'string', 'max:4000'], 'earlySettlement' => ['nullable', 'string', 'max:4000'], 'defaultTerms' => ['nullable', 'string', 'max:4000'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
             ]),
@@ -477,6 +478,7 @@ class AgencyOperationsController extends Controller
     private function storeHandover(Request $request, Agency $agency, array $context, array $values): JsonResponse
     {
         $lease = Lease::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->with(['vehicle', 'driver'])->findOrFail($values['leaseRef']);
+        abort_unless(in_array($lease->status, ['pending', 'active'], true), 409, 'A handover can only be created for a pending or active lease.');
         abort_unless((int) $lease->vehicle_id === (int) $values['vehicleRef'] && (int) $lease->driver_id === (int) $values['driverRef'], 422, 'Vehicle and driver must match the selected lease agreement.');
         $gallery = collect($request->file('gallery', []))->map(fn ($file): array => ['path' => $file->store('handover-gallery', 'local'), 'name' => $file->getClientOriginalName()])->values()->all();
         $id = DB::table('handover_records')->insertGetId([
@@ -804,20 +806,33 @@ class AgencyOperationsController extends Controller
             return response()->json(['message' => 'Contract status updated.', 'data' => $this->contractResource((array) DB::table('agent_contracts')->find($id))]);
         }
         if ($module === 'handovers') {
-            $record = DB::table('handover_records')->where('organisation_id', $context['organisation_id'])->when($agency, fn ($q) => $q->where('agency_id', $agency->id))->find($id);
-            abort_unless($record, 404);
             $next = match ($values['action']) {
                 'ready' => 'ready',
                 'complete' => 'complete',
                 default => throw new HttpException(422, 'Unsupported handover action.'),
             };
-            abort_unless(($record->status === 'draft' && $next === 'ready') || ($record->status === 'ready' && $next === 'complete'), 409, 'Handover must follow draft, ready, and complete workflow order.');
-            if ($next === 'ready') {
-                abort_unless($record->attachment_path, 409, 'Upload handover evidence before marking the handover ready.');
-            }
-            $audit = json_decode($record->audit ?? '[]', true) ?: [];
-            $audit[] = ['date' => now()->toDateTimeString(), 'actor' => $request->user()->name, 'action' => 'handover.'.$next, 'before' => $record->status, 'after' => $next, 'notes' => $values['note'] ?? null];
-            DB::table('handover_records')->where('id', $id)->update(['status' => $next, 'audit' => json_encode($audit), 'updated_at' => now()]);
+            DB::transaction(function () use ($request, $context, $agency, $id, $next, $values): void {
+                $record = DB::table('handover_records')
+                    ->where('organisation_id', $context['organisation_id'])
+                    ->when($agency, fn ($query) => $query->where('agency_id', $agency->id))
+                    ->where('id', $id)
+                    ->lockForUpdate()
+                    ->first();
+                abort_unless($record, 404);
+                abort_unless(($record->status === 'draft' && $next === 'ready') || ($record->status === 'ready' && $next === 'complete'), 409, 'Handover must follow draft, ready, and complete workflow order.');
+                if ($next === 'ready') {
+                    abort_unless($record->attachment_path, 409, 'Upload handover evidence before marking the handover ready.');
+                } else {
+                    $lease = Lease::query()->whereKey($record->lease_id)->lockForUpdate()->firstOrFail();
+                    abort_unless(in_array($lease->status, ['pending', 'active'], true), 409, 'Only a pending or active lease can complete vehicle handover.');
+                    if ($lease->status === 'pending') {
+                        app(ActivatePendingLease::class)($lease, CarbonImmutable::parse($record->date));
+                    }
+                }
+                $audit = json_decode($record->audit ?? '[]', true) ?: [];
+                $audit[] = ['date' => now()->toDateTimeString(), 'actor' => $request->user()->name, 'action' => 'handover.'.$next, 'before' => $record->status, 'after' => $next, 'notes' => $values['note'] ?? null];
+                DB::table('handover_records')->where('id', $id)->update(['status' => $next, 'audit' => json_encode($audit), 'updated_at' => now()]);
+            });
 
             return response()->json(['message' => 'Handover status updated.', 'data' => $this->handoverResource((array) DB::table('handover_records')->find($id))]);
         }
@@ -980,55 +995,32 @@ class AgencyOperationsController extends Controller
     private function storeAgreement(Request $request, Agency $agency, array $context, array $values): JsonResponse
     {
         $driver = Driver::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->where('status', 'active')->findOrFail($values['driver_id']);
-        abort_if($driver->leases()->where('status', 'active')->exists(), 409, 'This driver already has an active agreement.');
+        abort_if($driver->leases()->whereIn('status', ['pending', 'active'])->exists(), 409, 'This driver already has a pending or active agreement.');
         abort_if(Lease::query()->where('organisation_id', $context['organisation_id'])->where('lease_number', $values['lease_number'])->exists(), 409, 'This lease number is already in use.');
         $vehicle = Vehicle::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->where('status', 'available')->findOrFail($values['vehicle_id']);
         $agencyAssignment = $vehicle->currentAgencyAssignment()->first();
         abort_unless($agencyAssignment, 409, 'This vehicle has no active agency contract assignment.');
-        abort_unless($values['due'] >= $values['start_date'], 422, 'Due date must be on or after the start date.');
         abort_if(($values['deposit'] ?? 0) >= $values['total_amount'], 422, 'Deposit must be less than the total amount.');
         abort_if(($values['plan'] === 'Custom') && blank($values['rationale'] ?? null), 422, 'Custom term rationale is required for the Custom plan.');
         abort_if(isset($values['disclosureDate'], $values['delivered_at']) && $values['disclosureDate'] > $values['delivered_at'], 422, 'Disclosure must be delivered on or before signature.');
         $count = (int) $values['installment_count'];
         abort_unless((int) round($values['total_amount'] * 100) === (int) round($values['daily_installment'] * 100) * $count, 422, 'Total amount must equal installment amount multiplied by the installment count.');
-        $startDate = CarbonImmutable::parse($values['start_date']);
-        $firstDueDate = CarbonImmutable::parse($values['due']);
         $frequency = $values['frequency'] ?? 'Daily';
-        $dueDates = [];
-        $nextDueDate = $firstDueDate;
-        for ($number = 0; $number < $count; $number++) {
-            $dueDates[] = $nextDueDate;
-            $nextDueDate = match ($frequency) {
-                'Weekly' => $nextDueDate->addWeek(),
-                'Monthly' => $nextDueDate->addMonthNoOverflow(),
-                default => $nextDueDate->addDay(),
-            };
-        }
-        $endDate = $dueDates[array_key_last($dueDates)];
-        abort_unless(
-            $startDate->greaterThanOrEqualTo($agencyAssignment->contract_start_date ?? $startDate)
-                && ($agencyAssignment->contract_end_date === null || $endDate->lessThanOrEqualTo($agencyAssignment->contract_end_date)),
-            409,
-            'The agreement dates must fall within the agency vehicle contract dates.',
-        );
-        $lease = DB::transaction(function () use ($request, $agency, $driver, $vehicle, $values, $count, $endDate, $frequency, $dueDates): Lease {
+        $lease = DB::transaction(function () use ($request, $agency, $driver, $vehicle, $values, $count, $frequency): Lease {
             $lease = Lease::query()->create([
                 'organisation_id' => $agency->organisation_id, 'agency_id' => $agency->id, 'driver_id' => $driver->id, 'vehicle_id' => $vehicle->id, 'created_by_user_id' => $request->user()->id,
                 'lease_number' => $values['lease_number'], 'name' => $values['name'], 'plan' => $values['plan'], 'frequency' => $frequency, 'total_amount' => $values['total_amount'], 'deposit' => $values['deposit'] ?? 0,
-                'daily_installment' => $values['daily_installment'], 'installment_count' => $count, 'agreement_date' => $values['date'] ?? null, 'start_date' => $values['start_date'], 'first_due_date' => $values['due'], 'end_date' => $endDate->toDateString(), 'delivered_at' => $values['delivered_at'] ?? null,
+                'daily_installment' => $values['daily_installment'], 'installment_count' => $count, 'agreement_date' => $values['date'] ?? null, 'start_date' => null, 'first_due_date' => null, 'end_date' => null, 'delivered_at' => null,
                 'grace_days' => $values['graceDays'] ?? 0, 'method' => $values['method'] ?? null, 'rationale' => $values['rationale'] ?? null, 'disclosure_version' => $values['disclosureVersion'] ?? null, 'disclosure_date' => $values['disclosureDate'] ?? null,
                 'fee_disclosure' => $values['feeDisclosure'] ?? null, 'ownership_terms' => $values['ownershipTerms'] ?? null, 'early_settlement' => $values['earlySettlement'] ?? null, 'default_terms' => $values['defaultTerms'] ?? null, 'notes' => $values['notes'] ?? null,
-                'attachment_path' => $request->file('attachment')?->store('agreement-documents', 'local'), 'attachment_name' => $request->file('attachment')?->getClientOriginalName(), 'status' => 'active',
+                'attachment_path' => $request->file('attachment')?->store('agreement-documents', 'local'), 'attachment_name' => $request->file('attachment')?->getClientOriginalName(), 'status' => 'pending',
             ]);
-            for ($day = 0; $day < $count; $day++) {
-                Installment::query()->create(['lease_id' => $lease->id, 'installment_number' => $day + 1, 'name' => $values['name'].' '.($day + 1), 'due_date' => $dueDates[$day]->toDateString(), 'amount' => $values['daily_installment'], 'status' => 'due']);
-            }
             $vehicle->update(['status' => 'assigned']);
 
             return $lease->load(['agency:id,name', 'driver.user:id,name', 'vehicle:id,registration_number,model', 'installments']);
         });
 
-        return response()->json(['message' => 'Agreement created.', 'data' => $lease], 201);
+        return response()->json(['message' => 'Pending agreement created. Complete vehicle handover to activate the agreement and start installments.', 'data' => $lease], 201);
     }
 
     private function storeArrears(Request $request, Agency $agency, array $context, array $values): JsonResponse
