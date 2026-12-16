@@ -2,6 +2,10 @@
 
 return [
 
+    'kasiev' => [
+        'frontend_url' => env('KASIEV_FRONTEND_URL', 'http://localhost/kasiev'),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Third Party Services

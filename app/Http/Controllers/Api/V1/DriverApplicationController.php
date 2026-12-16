@@ -15,10 +15,13 @@ use App\Models\Membership;
 use App\Models\Organisation;
 use App\Models\Role;
 use App\Models\User;
+use App\Notifications\DriverEnrollmentNotification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -335,10 +338,29 @@ class DriverApplicationController extends Controller
         ]);
         $this->recordAudit($request, 'driver.application_approved', $application, []);
 
+        $details = $application->details ?? [];
+        $enrollmentUrl = rtrim((string) config('services.kasiev.frontend_url'), '/').'/driver-enrollment.php?code='.urlencode($enrollmentCode);
+        $emailSent = false;
+
+        try {
+            Notification::route('mail', $details['email'])
+                ->notify(new DriverEnrollmentNotification($details['name'], $enrollmentCode, $enrollmentUrl));
+            $emailSent = true;
+        } catch (\Throwable $exception) {
+            Log::error('Driver enrollment email could not be sent.', [
+                'application_id' => $application->getKey(),
+                'recipient' => $details['email'] ?? null,
+                'exception' => $exception->getMessage(),
+            ]);
+        }
+
         return response()->json([
-            'message' => 'Driver application approved. Share the enrollment code with the driver.',
+            'message' => $emailSent
+                ? 'Driver application approved. Enrollment instructions were emailed to the driver.'
+                : 'Driver application approved, but the enrollment email could not be sent. Check mail configuration and logs.',
             'data' => new DriverApplicationResource($application->load('agency:id,name')),
             'enrollment_code' => $enrollmentCode,
+            'email_sent' => $emailSent,
         ]);
     }
 
