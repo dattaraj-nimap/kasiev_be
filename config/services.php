@@ -1,9 +1,23 @@
 <?php
 
+$pesapalSettingsPath = base_path('config.php');
+$pesapalSettings = is_file($pesapalSettingsPath) ? require $pesapalSettingsPath : [];
+$pesapalSettings = is_array($pesapalSettings) && is_array($pesapalSettings['pesapal'] ?? null)
+    ? $pesapalSettings['pesapal']
+    : [];
+
 return [
 
+    'pesapal' => [
+        'base_url' => $pesapalSettings['base_url'] ?? 'https://cybqa.pesapal.com/pesapalv3/api',
+        'public_base_url' => $pesapalSettings['public_base_url'] ?? null,
+        'consumer_key' => $pesapalSettings['consumer_key'] ?? null,
+        'consumer_secret' => $pesapalSettings['consumer_secret'] ?? null,
+        'ipn_id' => $pesapalSettings['ipn_id'] ?? null,
+    ],
+
     'kasiev' => [
-        'frontend_url' => env('KASIEV_FRONTEND_URL', 'http://localhost/kasiev'),
+        'frontend_url' => env('KASIEV_FRONTEND_URL', 'http://localhost/kasiev/frontend'),
     ],
 
     /*

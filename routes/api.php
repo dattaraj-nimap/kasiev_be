@@ -22,10 +22,14 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\DriverApplicationController;
 use App\Http\Controllers\Api\V1\DriverPortalController;
 use App\Http\Controllers\Api\V1\OrganisationController;
+use App\Http\Controllers\Api\V1\PesapalPaymentController;
 use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\WorkspaceMasterController;
 use App\Http\Controllers\Api\V1\WorkspaceUserController;
 use Illuminate\Support\Facades\Route;
+
+// Accept callback URLs created before the Pesapal public base URL was corrected.
+Route::get('pesapal/ipn/api/v1/pesapal/callback', [PesapalPaymentController::class, 'callback']);
 
 Route::prefix('v1')->group(function (): void {
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:6,1');
@@ -39,6 +43,13 @@ Route::prefix('v1')->group(function (): void {
     Route::post('driver-enrollments/claim', [DriverApplicationController::class, 'claim'])
         ->middleware('throttle:6,1');
     Route::get('driver-registration/agencies', [AgencyController::class, 'driverRegistrationOptions']);
+
+    Route::get('pesapal/callback', [PesapalPaymentController::class, 'callback'])
+        ->name('api.v1.pesapal.callback');
+    Route::get('pesapal/cancel', [PesapalPaymentController::class, 'cancel'])
+        ->name('api.v1.pesapal.cancel');
+    Route::match(['get', 'post'], 'pesapal/ipn', [PesapalPaymentController::class, 'ipn'])
+        ->name('api.v1.pesapal.ipn');
 
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::get('auth/me', [AuthController::class, 'me']);
@@ -93,6 +104,7 @@ Route::prefix('v1')->group(function (): void {
             Route::get('installments', [DriverPortalController::class, 'installments'])->middleware('permission:view_own_profile');
             Route::get('payments', [DriverPortalController::class, 'payments'])->middleware('permission:view_own_payment_history');
             Route::post('payments', [DriverPortalController::class, 'submitPayment'])->middleware('permission:submit_own_payment');
+            Route::post('payments/pesapal', [PesapalPaymentController::class, 'initiate'])->middleware('permission:submit_own_payment');
             Route::get('alerts', [DriverPortalController::class, 'alerts'])->middleware('permission:view_own_profile');
             Route::get('support-requests', [DriverPortalController::class, 'supportRequests'])->middleware('permission:view_own_profile');
             Route::post('support-requests', [DriverPortalController::class, 'storeSupportRequest'])->middleware('permission:view_own_profile');
