@@ -3,16 +3,21 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\PaymentResource;
+use App\Models\Driver;
 use App\Models\Installment;
 use App\Models\Lease;
 use App\Models\Payment;
 use App\Models\User;
 use App\Services\PesapalClient;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -20,7 +25,10 @@ class PesapalPaymentController extends Controller
 {
     public function initiate(Request $request, PesapalClient $pesapal): JsonResponse
     {
-        $values = $request->validate(['amount' => ['required', 'numeric', 'gt:0', 'max:9999999999.99']]);
+        $values = $request->validate([
+            'amount' => ['required', 'numeric', 'gt:0', 'max:9999999999.99'],
+            'installment_id' => ['required', 'integer', 'min:1'],
+        ]);
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_unless($user->email || $user->phone, 422, 'Add an email address or phone number to your driver profile before paying online.');
@@ -42,15 +50,21 @@ class PesapalPaymentController extends Controller
             $lockedLease = Lease::query()->whereKey($lease->getKey())->lockForUpdate()->firstOrFail();
 
             return $lockedLease->payments()
-                ->where('status', 'pending')
+                ->where(function (Builder $query): void {
+                    $query->where('status', 'pending')
+                        ->orWhere(function (Builder $receivedQuery): void {
+                            $receivedQuery->where('status', 'received')->where('payment_method', 'pesapal');
+                        });
+                })
                 ->lockForUpdate()
                 ->latest('submitted_at')
                 ->first();
         });
 
         if ($pendingPayment) {
-            if ($pendingPayment->payment_method !== 'pesapal') {
-                abort(409, 'This installment already has a payment awaiting agency confirmation.');
+            abort_if($pendingPayment->status === 'received', 409, 'A confirmed payment for this lease is awaiting agency review.');
+            if ($pendingPayment->payment_method !== 'pesapal' || (int) $pendingPayment->installment_id !== (int) $values['installment_id']) {
+                abort(409, 'Another payment is already awaiting confirmation for this lease.');
             }
 
             $resumeResponse = $this->resumePendingCheckout($pendingPayment, $pesapal);
@@ -65,20 +79,21 @@ class PesapalPaymentController extends Controller
 
             $dueInstallments = $this->dueInstallments($lockedLease, $today, lockForUpdate: true);
             abort_if($dueInstallments->isEmpty(), 409, 'There is no daily installment due today. Payments cannot be made ahead of schedule.');
-
-            $amountDue = $dueInstallments->sum(fn (Installment $installment): float => (float) $installment->amount);
+            $installment = $dueInstallments->first(fn (Installment $dueInstallment): bool => (int) $dueInstallment->getKey() === (int) $values['installment_id']);
+            abort_unless($installment && (int) $dueInstallments->first()->getKey() === (int) $installment->getKey(), 409, 'Pay the first due installment before paying a later installment.');
             $amount = number_format((float) $values['amount'], 2, '.', '');
-            abort_unless($amount === number_format($amountDue, 2, '.', ''), 422, 'The payment must cover all installments due through today. Partial payments are not accepted.');
+            abort_unless($amount === number_format((float) $installment->amount, 2, '.', ''), 422, 'The amount must match the selected installment.');
 
             return Payment::query()->create([
                 'organisation_id' => $driver->organisation_id,
                 'agency_id' => $driver->agency_id,
                 'driver_id' => $driver->getKey(),
                 'lease_id' => $lockedLease->getKey(),
+                'installment_id' => $installment->getKey(),
                 'submitted_by_user_id' => $user->getAuthIdentifier(),
-                'amount' => $amountDue,
-                'installments_covered' => $dueInstallments->count(),
-                'due_through' => $today,
+                'amount' => $amount,
+                'installments_covered' => 1,
+                'due_through' => $installment->due_date->toDateString(),
                 'payment_method' => 'pesapal',
                 'source' => 'driver_app',
                 'status' => 'pending',
@@ -100,7 +115,7 @@ class PesapalPaymentController extends Controller
 
         return response()->json([
             'message' => 'Opening Pesapal secure checkout.',
-            'data' => ['redirect_url' => $order['redirect_url']],
+            'data' => ['payment_id' => $payment->getKey(), 'redirect_url' => $order['redirect_url']],
         ], 201);
     }
 
@@ -120,9 +135,11 @@ class PesapalPaymentController extends Controller
             }
         }
 
-        $frontendUrl = rtrim((string) config('services.kasiev.frontend_url'), '/');
+        if (! isset($payment) || ! $payment->installment_id) {
+            return redirect(rtrim((string) config('services.kasiev.frontend_url'), '/').'/modules/payments/list.php?pesapal=returned');
+        }
 
-        return redirect($frontendUrl.'/modules/payments/list.php?pesapal=returned');
+        return redirect($this->paymentPageUrl($payment, 'returned'));
     }
 
     public function cancel(Request $request): RedirectResponse
@@ -138,9 +155,11 @@ class PesapalPaymentController extends Controller
             ]);
         }
 
-        $frontendUrl = rtrim((string) config('services.kasiev.frontend_url'), '/');
+        if ($payment?->installment_id) {
+            return redirect($this->paymentPageUrl($payment, 'cancelled'));
+        }
 
-        return redirect($frontendUrl.'/modules/payments/list.php?pesapal=cancelled');
+        return redirect(rtrim((string) config('services.kasiev.frontend_url'), '/').'/modules/payments/list.php?pesapal=cancelled');
     }
 
     private function resumePendingCheckout(Payment $payment, PesapalClient $pesapal): ?JsonResponse
@@ -156,14 +175,15 @@ class PesapalPaymentController extends Controller
         abort_unless($this->syncStatus($payment, $providerStatus), 409, 'Pesapal could not verify this pending checkout. Please contact your agency before starting another payment.');
         $payment->refresh();
 
-        if (in_array($payment->status, ['paid', 'received'], true)) {
-            $message = $payment->status === 'paid'
-                ? 'This Pesapal payment is already confirmed.'
-                : 'Pesapal confirmed this payment. Your agency needs to review the installment balance.';
-
+        if ($payment->pesapal_status === 'COMPLETED' || in_array($payment->status, ['paid', 'received'], true)) {
             return response()->json([
-                'message' => $message,
-                'data' => ['completed' => true, 'status' => $payment->status],
+                'message' => 'Pesapal confirmed this payment. Continue to review and save it.',
+                'data' => [
+                    'checkout_completed' => true,
+                    'payment_id' => $payment->getKey(),
+                    'payment_status' => $payment->status,
+                    'gateway_status' => $payment->pesapal_status,
+                ],
             ]);
         }
 
@@ -173,8 +193,120 @@ class PesapalPaymentController extends Controller
 
         return response()->json([
             'message' => 'Resuming your pending Pesapal checkout.',
-            'data' => ['redirect_url' => $payment->pesapal_checkout_url, 'resumed' => true],
+            'data' => ['payment_id' => $payment->getKey(), 'redirect_url' => $payment->pesapal_checkout_url, 'resumed' => true],
         ]);
+    }
+
+    public function status(Request $request, Payment $payment, PesapalClient $pesapal): JsonResponse
+    {
+        $this->authorizeDriverPayment($request, $payment);
+        abort_unless($payment->payment_method === 'pesapal' && $payment->pesapal_tracking_id, 404);
+
+        $status = $pesapal->transactionStatus($payment->pesapal_tracking_id);
+        abort_unless($this->syncStatus($payment, $status), 409, 'Pesapal returned payment details that do not match this installment.');
+        $payment->refresh();
+
+        return response()->json([
+            'message' => 'Pesapal payment status retrieved.',
+            'data' => [
+                'payment_id' => $payment->getKey(),
+                'installment_id' => $payment->installment_id,
+                'amount' => $payment->amount,
+                'payment_method' => $payment->payment_method,
+                'payment_status' => $payment->status,
+                'gateway_status' => $payment->pesapal_status,
+                'reference' => $payment->reference,
+            ],
+        ]);
+    }
+
+    public function complete(Request $request, Payment $payment, PesapalClient $pesapal): JsonResponse
+    {
+        $this->authorizeDriverPayment($request, $payment);
+        abort_unless($payment->payment_method === 'pesapal' && $payment->pesapal_tracking_id, 404);
+        $values = $request->validate([
+            'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $providerStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
+        abort_unless($this->syncStatus($payment, $providerStatus), 409, 'Pesapal returned payment details that do not match this installment.');
+        $payment->refresh();
+        abort_unless($payment->pesapal_status === 'COMPLETED', 409, 'Pesapal has not confirmed this payment yet.');
+
+        $attachment = $request->file('attachment');
+        $attachmentPath = $attachment?->store('payment-documents', 'local');
+        $previousAttachmentPath = $payment->attachment_path;
+
+        try {
+            $savedPayment = DB::transaction(function () use ($payment, $values, $attachment, $attachmentPath): Payment {
+                $lockedPayment = Payment::query()->whereKey($payment->getKey())->lockForUpdate()->firstOrFail();
+
+                if (in_array($lockedPayment->status, ['paid', 'received'], true)) {
+                    $this->saveDriverDetails($lockedPayment, $values, $attachment, $attachmentPath);
+
+                    return $lockedPayment;
+                }
+
+                abort_unless($lockedPayment->status === 'pending' && $lockedPayment->pesapal_status === 'COMPLETED', 409, 'This Pesapal payment is not ready to save.');
+                $this->saveDriverDetails($lockedPayment, $values, $attachment, $attachmentPath);
+                $lockedPayment->driver_submitted_at = now();
+                $lockedPayment->save();
+
+                return $lockedPayment;
+            });
+        } catch (Throwable $exception) {
+            if ($attachmentPath) {
+                Storage::disk('local')->delete($attachmentPath);
+            }
+
+            throw $exception;
+        }
+
+        if ($attachmentPath && $previousAttachmentPath && $previousAttachmentPath !== $savedPayment->attachment_path) {
+            Storage::disk('local')->delete($previousAttachmentPath);
+        }
+
+        return response()->json([
+            'message' => $savedPayment->status === 'pending'
+                ? 'Pesapal payment receipt submitted for agency review.'
+                : 'Pesapal payment record is already confirmed.',
+            'data' => new PaymentResource($savedPayment->load(['lease:id,lease_number', 'driver.user:id,name'])),
+        ]);
+    }
+
+    private function authorizeDriverPayment(Request $request, Payment $payment): void
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $driver = $user->driverProfiles()->where('status', 'active')->first();
+        abort_unless($driver instanceof Driver && (int) $payment->driver_id === (int) $driver->getKey(), 404);
+    }
+
+    /** @param array<string, mixed> $values */
+    private function saveDriverDetails(Payment $payment, array $values, ?UploadedFile $attachment, ?string $attachmentPath): void
+    {
+        if ($attachmentPath) {
+            $payment->attachment_path = $attachmentPath;
+            $payment->attachment_name = $attachment?->getClientOriginalName();
+        }
+
+        if (array_key_exists('notes', $values)) {
+            $payment->notes = $values['notes'];
+        }
+        $payment->save();
+    }
+
+    private function paymentPageUrl(Payment $payment, string $result): string
+    {
+        $query = http_build_query([
+            'installment_id' => $payment->installment_id,
+            'amount' => $payment->amount,
+            'payment_id' => $payment->getKey(),
+            'pesapal' => $result,
+        ]);
+
+        return rtrim((string) config('services.kasiev.frontend_url'), '/').'/modules/payments/new.php?'.$query;
     }
 
     public function ipn(Request $request, PesapalClient $pesapal): JsonResponse
@@ -202,39 +334,40 @@ class PesapalPaymentController extends Controller
         }
 
         DB::transaction(function () use ($payment, $status): void {
+            $providerStatus = strtoupper((string) ($status['payment_status_description'] ?? 'PENDING'));
+            $legacyLease = $providerStatus === 'COMPLETED' && ! $payment->installment_id
+                ? Lease::query()->whereKey($payment->lease_id)->lockForUpdate()->firstOrFail()
+                : null;
             $lockedPayment = Payment::query()->whereKey($payment->getKey())->lockForUpdate()->firstOrFail();
             if (in_array($lockedPayment->status, ['paid', 'received'], true)) {
                 return;
             }
 
-            $providerStatus = strtoupper((string) ($status['payment_status_description'] ?? 'PENDING'));
             $lockedPayment->pesapal_status = Str::limit($providerStatus, 30, '');
 
-            if ($lockedPayment->status === 'rejected' && $providerStatus !== 'COMPLETED') {
-                $lockedPayment->save();
-
-                return;
-            }
-
             if ($providerStatus === 'COMPLETED') {
-                $lease = Lease::query()->whereKey($lockedPayment->lease_id)->lockForUpdate()->firstOrFail();
-                $dueInstallments = $this->dueInstallments($lease, $lockedPayment->due_through->toDateString());
-                $coversDue = $dueInstallments->count() === $lockedPayment->installments_covered
-                    && number_format((float) $dueInstallments->sum(fn (Installment $installment): float => (float) $installment->amount), 2, '.', '')
-                        === number_format((float) $lockedPayment->amount, 2, '.', '');
+                if ($legacyLease) {
+                    $dueInstallments = $this->dueInstallments($legacyLease, $lockedPayment->due_through->toDateString());
+                    $coversDue = $dueInstallments->count() === $lockedPayment->installments_covered
+                        && number_format((float) $dueInstallments->sum(fn (Installment $installment): float => (float) $installment->amount), 2, '.', '')
+                            === number_format((float) $lockedPayment->amount, 2, '.', '');
 
-                if ($coversDue) {
-                    foreach ($dueInstallments as $installment) {
-                        $installment->update(['status' => 'paid', 'paid_at' => now()]);
+                    if ($coversDue) {
+                        foreach ($dueInstallments as $installment) {
+                            $installment->update(['status' => 'paid', 'paid_at' => now()]);
+                        }
+                        $lockedPayment->status = 'paid';
+                        $lockedPayment->reviewed_at = now();
+                        $lockedPayment->settled_date = now('Africa/Dar_es_Salaam')->toDateString();
+                    } else {
+                        $lockedPayment->status = 'received';
+                        $lockedPayment->review_note = 'Pesapal confirmed payment; installment balance changed and needs agency review.';
                     }
-                    $lockedPayment->status = 'paid';
-                    $lockedPayment->reviewed_at = now();
-                    $lockedPayment->settled_date = now('Africa/Dar_es_Salaam')->toDateString();
-                } else {
-                    $lockedPayment->status = 'received';
-                    $lockedPayment->review_note = 'Pesapal confirmed payment; installment balance changed and needs agency review.';
+                } elseif ($lockedPayment->status === 'rejected') {
+                    $lockedPayment->status = 'pending';
+                    $lockedPayment->review_note = null;
                 }
-            } elseif (in_array($providerStatus, ['FAILED', 'REVERSED', 'INVALID'], true)) {
+            } elseif (in_array($providerStatus, ['FAILED', 'CANCELLED', 'REVERSED', 'INVALID'], true)) {
                 $lockedPayment->status = 'rejected';
                 $lockedPayment->review_note = 'Pesapal payment '.$providerStatus.'.';
             }

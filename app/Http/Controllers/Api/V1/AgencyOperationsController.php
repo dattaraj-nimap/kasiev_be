@@ -18,6 +18,7 @@ use App\Models\Payment;
 use App\Models\Region;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\PesapalClient;
 use App\Support\SimplePdfDocument;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -735,7 +736,7 @@ class AgencyOperationsController extends Controller
         return $payment->fresh();
     }
 
-    public function status(Request $request, string $module, int $id): JsonResponse
+    public function status(Request $request, string $module, int $id, PesapalClient $pesapal): JsonResponse
     {
         $this->ensureModule($module);
         $context = $this->context($request, $this->permissionFor($module));
@@ -893,9 +894,61 @@ class AgencyOperationsController extends Controller
             $payment = Payment::query()->where('organisation_id', $context['organisation_id'])->when($agency, fn (Builder $q) => $q->where('agency_id', $agency->id))->findOrFail($id);
             abort_unless(in_array($values['action'], ['approve', 'reject'], true), 422, 'Unsupported payment action.');
             abort_unless(in_array($payment->status, ['pending', 'received'], true), 409, 'Only unconfirmed payments can be reviewed.');
+            $pesapalStatus = null;
+            if ($values['action'] === 'approve' && $payment->payment_method === 'pesapal') {
+                abort_unless($payment->driver_submitted_at, 409, 'The driver must submit the payment and receipt for review first.');
+                abort_unless($payment->pesapal_tracking_id, 409, 'This Pesapal payment has no gateway tracking ID.');
+                $pesapalStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
+                abort_unless(
+                    ($pesapalStatus['merchant_reference'] ?? null) === $payment->reference
+                        && number_format((float) ($pesapalStatus['amount'] ?? 0), 2, '.', '') === number_format((float) $payment->amount, 2, '.', '')
+                        && strtoupper((string) ($pesapalStatus['currency'] ?? '')) === 'TZS'
+                        && strtoupper((string) ($pesapalStatus['payment_status_description'] ?? '')) === 'COMPLETED',
+                    409,
+                    'Pesapal has not confirmed this payment as completed.',
+                );
+            }
             if ($values['action'] === 'approve' && $payment->lease_id) {
-                DB::transaction(function () use ($payment, $request): void {
+                $payment = DB::transaction(function () use ($payment, $request, $values): Payment {
                     $lease = Lease::query()->whereKey($payment->lease_id)->lockForUpdate()->firstOrFail();
+                    $lockedPayment = Payment::query()->whereKey($payment->getKey())->lockForUpdate()->firstOrFail();
+                    abort_unless(in_array($lockedPayment->status, ['pending', 'received'], true), 409, 'This payment has already been processed.');
+
+                    if ($lockedPayment->payment_method === 'pesapal' && $lockedPayment->installment_id) {
+                        abort_unless($lockedPayment->driver_submitted_at && $lockedPayment->pesapal_status === 'COMPLETED', 409, 'The Pesapal payment must be completed and submitted by the driver first.');
+                        $installment = Installment::query()
+                            ->whereKey($lockedPayment->installment_id)
+                            ->where('lease_id', $lease->getKey())
+                            ->lockForUpdate()
+                            ->firstOrFail();
+                        abort_unless(
+                            $installment->status === 'due'
+                                && $installment->due_date->toDateString() <= now('Africa/Dar_es_Salaam')->toDateString()
+                                && number_format((float) $installment->amount, 2, '.', '') === number_format((float) $lockedPayment->amount, 2, '.', ''),
+                            409,
+                            'The installment no longer matches this payment. Review the driver account before confirming.',
+                        );
+                        $firstDueInstallment = $lease->installments()
+                            ->where('status', 'due')
+                            ->whereDate('due_date', '<=', now('Africa/Dar_es_Salaam')->toDateString())
+                            ->orderBy('due_date')
+                            ->orderBy('installment_number')
+                            ->first();
+                        abort_unless($firstDueInstallment?->is($installment), 409, 'An earlier installment must be reviewed before confirming this payment.');
+
+                        $installment->update(['status' => 'paid', 'paid_at' => now()]);
+                        $lockedPayment->update([
+                            'status' => 'paid',
+                            'installments_covered' => 1,
+                            'pesapal_status' => 'COMPLETED',
+                            'reviewed_by_user_id' => $request->user()->id,
+                            'reviewed_at' => now(),
+                            'review_note' => $values['note'] ?? null,
+                        ]);
+
+                        return $lockedPayment;
+                    }
+
                     $due = $lease->installments()->where('status', 'due')->whereDate('due_date', '<=', $payment->due_through)->orderBy('installment_number')->get();
                     $covered = collect();
                     $coveredCents = 0;
@@ -908,7 +961,9 @@ class AgencyOperationsController extends Controller
                     }
                     abort_unless($coveredCents === (int) round((float) $payment->amount * 100), 409, 'Payment must exactly cover one or more outstanding installments.');
                     $covered->each(fn (Installment $item) => $item->update(['status' => 'paid', 'paid_at' => now()]));
-                    $payment->update(['status' => 'paid', 'installments_covered' => $covered->count(), 'reviewed_by_user_id' => $request->user()->id, 'reviewed_at' => now(), 'review_note' => $request->input('note')]);
+                    $lockedPayment->update(['status' => 'paid', 'installments_covered' => $covered->count(), 'reviewed_by_user_id' => $request->user()->id, 'reviewed_at' => now(), 'review_note' => $request->input('note')]);
+
+                    return $lockedPayment;
                 });
             } else {
                 $payment->update(['status' => $values['action'] === 'approve' ? ($payment->invoice_id ? 'paid' : 'received') : 'rejected', 'reviewed_by_user_id' => $request->user()->id, 'reviewed_at' => now(), 'review_note' => $values['note'] ?? null]);

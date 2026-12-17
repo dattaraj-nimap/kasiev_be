@@ -16,6 +16,7 @@ use App\Models\Payment;
 use App\Models\SupportRequest;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\PesapalClient;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -146,6 +147,10 @@ class AgencyDriverOperationsController extends Controller
             Payment::query()
                 ->where('agency_id', $agency->getKey())
                 ->where('status', 'pending')
+                ->where(function (Builder $query): void {
+                    $query->where('payment_method', '!=', 'pesapal')
+                        ->orWhereNotNull('driver_submitted_at');
+                })
                 ->with(['lease:id,lease_number', 'driver.user:id,name,phone'])
                 ->latest('submitted_at')
                 ->paginate(30)
@@ -223,16 +228,64 @@ class AgencyDriverOperationsController extends Controller
         ]);
     }
 
-    public function approvePayment(Request $request, Payment $payment): JsonResponse
+    public function approvePayment(Request $request, Payment $payment, PesapalClient $pesapal): JsonResponse
     {
         $agency = $this->currentAgency($request, 'manage_collections');
         abort_unless($payment->agency_id === $agency->getKey(), 404);
         abort_unless($payment->source === 'driver_app', 409, 'Only driver-submitted payments need review.');
         abort_unless($payment->status === 'pending', 409, 'Only pending payments can be approved.');
+        if ($payment->payment_method === 'pesapal') {
+            abort_unless($payment->driver_submitted_at && $payment->pesapal_tracking_id, 409, 'The driver must submit the completed Pesapal payment for review first.');
+            $providerStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
+            abort_unless(
+                ($providerStatus['merchant_reference'] ?? null) === $payment->reference
+                    && number_format((float) ($providerStatus['amount'] ?? 0), 2, '.', '') === number_format((float) $payment->amount, 2, '.', '')
+                    && strtoupper((string) ($providerStatus['currency'] ?? '')) === 'TZS'
+                    && strtoupper((string) ($providerStatus['payment_status_description'] ?? '')) === 'COMPLETED',
+                409,
+                'Pesapal has not confirmed this payment as completed.',
+            );
+        }
 
         $payment = DB::transaction(function () use ($request, $payment): Payment {
+            $lease = Lease::query()->whereKey($payment->lease_id)->lockForUpdate()->firstOrFail();
             $payment = Payment::query()->whereKey($payment->getKey())->lockForUpdate()->firstOrFail();
             abort_unless($payment->status === 'pending', 409, 'This payment has already been processed.');
+            if ($payment->payment_method === 'pesapal' && $payment->installment_id) {
+                abort_unless($payment->driver_submitted_at && $payment->pesapal_status === 'COMPLETED', 409, 'The Pesapal payment must be completed and submitted by the driver first.');
+                $installment = Installment::query()
+                    ->whereKey($payment->installment_id)
+                    ->where('lease_id', $lease->getKey())
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                abort_unless(
+                    $installment->status === 'due'
+                        && $installment->due_date->toDateString() <= now('Africa/Dar_es_Salaam')->toDateString()
+                        && number_format((float) $installment->amount, 2, '.', '') === number_format((float) $payment->amount, 2, '.', ''),
+                    409,
+                    'The installment no longer matches this payment. Review the driver account before confirming.',
+                );
+                $firstDueInstallment = $lease->installments()
+                    ->where('status', 'due')
+                    ->whereDate('due_date', '<=', now('Africa/Dar_es_Salaam')->toDateString())
+                    ->orderBy('due_date')
+                    ->orderBy('installment_number')
+                    ->first();
+                abort_unless($firstDueInstallment?->is($installment), 409, 'An earlier installment must be reviewed before confirming this payment.');
+
+                $installment->update(['status' => 'paid', 'paid_at' => now()]);
+                $payment->update([
+                    'status' => 'paid',
+                    'installments_covered' => 1,
+                    'pesapal_status' => 'COMPLETED',
+                    'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
+                    'reviewed_at' => now(),
+                ]);
+                $this->recordAudit($request, 'driver.payment_approved', $payment, []);
+
+                return $payment->load('lease:id,lease_number');
+            }
+
             $installments = Installment::query()
                 ->where('lease_id', $payment->lease_id)
                 ->where('status', 'due')

@@ -98,6 +98,13 @@ class DriverPortalController extends Controller
         $installments = $lease->installments()
             ->orderBy('installment_number')
             ->get();
+        $today = now('Africa/Dar_es_Salaam')->toDateString();
+        $firstDueInstallmentId = $lease->installments()
+            ->where('status', 'due')
+            ->whereDate('due_date', '<=', $today)
+            ->orderBy('due_date')
+            ->orderBy('installment_number')
+            ->value('id');
 
         return response()->json([
             'data' => $installments->map(fn (Installment $installment): array => [
@@ -105,8 +112,9 @@ class DriverPortalController extends Controller
                 'installment_number' => $installment->installment_number,
                 'due_date' => $installment->due_date->toDateString(),
                 'amount' => $installment->amount,
+                'can_pay' => (int) $installment->getKey() === (int) $firstDueInstallmentId,
                 'status' => $installment->status === 'due'
-                    && $installment->due_date->toDateString() < now('Africa/Dar_es_Salaam')->toDateString()
+                    && $installment->due_date->toDateString() < $today
                     ? 'missed'
                     : $installment->status,
                 'paid_at' => $installment->paid_at?->toISOString(),

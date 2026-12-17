@@ -105,6 +105,8 @@ Route::prefix('v1')->group(function (): void {
             Route::get('payments', [DriverPortalController::class, 'payments'])->middleware('permission:view_own_payment_history');
             Route::post('payments', [DriverPortalController::class, 'submitPayment'])->middleware('permission:submit_own_payment');
             Route::post('payments/pesapal', [PesapalPaymentController::class, 'initiate'])->middleware('permission:submit_own_payment');
+            Route::get('payments/pesapal/{payment}', [PesapalPaymentController::class, 'status'])->middleware('permission:submit_own_payment');
+            Route::post('payments/pesapal/{payment}/complete', [PesapalPaymentController::class, 'complete'])->middleware('permission:submit_own_payment');
             Route::get('alerts', [DriverPortalController::class, 'alerts'])->middleware('permission:view_own_profile');
             Route::get('support-requests', [DriverPortalController::class, 'supportRequests'])->middleware('permission:view_own_profile');
             Route::post('support-requests', [DriverPortalController::class, 'storeSupportRequest'])->middleware('permission:view_own_profile');
