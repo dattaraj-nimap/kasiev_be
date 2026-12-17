@@ -69,12 +69,14 @@ class AuthController extends Controller
 
         $memberships = $user->memberships()
             ->where('status', 'active')
-            ->with(['organisation:id,name,slug', 'agency:id,name', 'roles:id,name,slug'])
+            ->with(['organisation:id,name,slug', 'agency:id,name', 'roles:id,name,slug', 'roles.permissions:id,code'])
             ->get();
 
         if ($memberships->isEmpty()) {
             throw ValidationException::withMessages(['email' => ['This account does not have an active role.']]);
         }
+
+        $permissions = $memberships->flatMap(fn ($m) => $m->roles->flatMap(fn ($r) => $r->permissions->pluck('code')))->unique()->values()->all();
 
         $user->forceFill(['last_login_at' => now()])->save();
         $token = $user->createToken($credentials['device_name'] ?? 'KasiEV app');
@@ -88,6 +90,7 @@ class AuthController extends Controller
                     'name' => $user->name,
                     'email' => $user->email,
                     'phone' => $user->phone,
+                    'permissions' => $permissions,
                     'memberships' => $memberships->map(fn ($membership): array => [
                         'organisation' => $membership->organisation,
                         'agency' => $membership->agency,
@@ -104,7 +107,11 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        $user = $request->user()->load('memberships.organisation:id,name,slug', 'memberships.agency:id,name', 'memberships.roles:id,name,slug');
+        $user = $request->user()->load('memberships.organisation:id,name,slug', 'memberships.agency:id,name', 'memberships.roles:id,name,slug', 'memberships.roles.permissions:id,code');
+        $permissions = $user->memberships->where('status', 'active')
+            ->flatMap(fn ($m) => $m->roles->flatMap(fn ($r) => $r->permissions->pluck('code')))
+            ->unique()->values()->all();
+        $user->setAttribute('permissions', $permissions);
 
         return response()->json(['data' => $user]);
     }

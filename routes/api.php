@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AccessControlController;
 use App\Http\Controllers\Api\V1\AdminAgencyManagementController;
 use App\Http\Controllers\Api\V1\AdminAuditController;
 use App\Http\Controllers\Api\V1\AdminDashboardController;
@@ -62,6 +63,10 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_organisations');
         Route::patch('admin/masters/{master}/{id}', [WorkspaceMasterController::class, 'update'])
             ->whereNumber('id')->middleware('permission:manage_organisations');
+        Route::get('admin/access-control', [AccessControlController::class, 'index'])
+            ->middleware('permission:manage_organisations');
+        Route::patch('admin/access-control/roles/{role}/permissions', [AccessControlController::class, 'update'])
+            ->middleware('permission:manage_organisations');
 
         Route::get('workspace/options', [AgencyOperationsController::class, 'options']);
         Route::get('workspace/users/options', [WorkspaceUserController::class, 'options']);
