@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\DriverResource;
 use App\Http\Resources\LeaseResource;
 use App\Http\Resources\PaymentResource;
+use App\Http\Resources\SupportRequestResource;
 use App\Models\Agency;
 use App\Models\Application;
 use App\Models\Driver;
@@ -16,6 +17,7 @@ use App\Models\Lease;
 use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\Region;
+use App\Models\SupportRequest;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\PesapalClient;
@@ -35,9 +37,26 @@ class AgencyOperationsController extends Controller
 {
     private const MODULES = ['agreements', 'arrears', 'clearance', 'contracts', 'drivers', 'handovers', 'installments', 'payments', 'reconciliation', 'support'];
 
+    private const SUPPORT_STAFF_ROLE_SLUGS = ['superadmin', 'management', 'sales-officer', 'verification-officer', 'finance-officer', 'fleet-supervisor', 'support-officer', 'auditor'];
+
     public function options(Request $request): JsonResponse
     {
-        $context = $this->context($request, $request->user()?->hasPermission('manage_drivers') ? 'manage_drivers' : 'manage_collections');
+        $user = $request->user();
+        $isSupportOfficer = $user?->memberships()
+            ->where('status', 'active')
+            ->whereNull('agency_id')
+            ->whereHas('roles', fn (Builder $query) => $query->where('slug', 'support-officer'))
+            ->exists();
+        $permission = $user?->hasPermission('manage_drivers')
+            ? 'manage_drivers'
+            : ($user?->hasPermission('manage_collections') ? 'manage_collections' : ($isSupportOfficer ? 'support.read' : 'manage_collections'));
+        $context = $this->context($request, $permission);
+        if ($context['support_officer']) {
+            return response()->json(['data' => [
+                'support_categories' => DB::table('support_categories')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
+                'assignees' => $this->supportAssignees($context['organisation_id']),
+            ]]);
+        }
         $agencyId = $context['agency_id'] ?? $request->integer('agency_id');
         $this->assertAgencyAccess($context, $agencyId);
 
@@ -63,6 +82,7 @@ class AgencyOperationsController extends Controller
             'payments' => Payment::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->whereIn('status', ['received', 'paid'])->orderByDesc('id')->get(['id', 'agency_id', 'reference', 'amount', 'payment_method', 'status'])->map(fn (Payment $payment): array => ['id' => $payment->id, 'agency_id' => $payment->agency_id, 'name' => 'PAY-'.$payment->id.' · TZS '.number_format((float) $payment->amount, 0).' ('.$payment->reference.')', 'reference' => $payment->reference, 'amount' => $payment->amount, 'channel' => $payment->channel ?? $payment->payment_method, 'status' => $payment->status]),
             'invoices' => Invoice::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->get(['id', 'agency_id', 'invoice_number', 'total_amount']),
             'support_categories' => DB::table('support_categories')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
+            'assignees' => $this->supportAssignees($context['organisation_id']),
             'regions' => DB::table('regions')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
             'districts' => DB::table('districts')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
             'vehicle_manufacturers' => DB::table('vehicle_manufacturers')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
@@ -85,7 +105,7 @@ class AgencyOperationsController extends Controller
             'category_id' => ['sometimes', 'integer'], 'category' => ['sometimes', 'string', 'max:150'],
         ]);
         $agencyId = $context['agency_id'] ?? ($filters['agency_id'] ?? null);
-        if (! $context['superadmin']) {
+        if (! $context['superadmin'] && ! $context['support_officer']) {
             $this->assertAgencyAccess($context, $agencyId);
         }
         if ($module === 'drivers') {
@@ -272,6 +292,81 @@ class AgencyOperationsController extends Controller
         }
 
         return response()->json(['data' => $record]);
+    }
+
+    public function driverSupportRequests(Request $request): JsonResponse
+    {
+        $context = $this->supportContext($request);
+        $filters = $request->validate(['per_page' => ['sometimes', 'integer', 'min:1', 'max:100']]);
+        $requests = SupportRequest::query()
+            ->where('organisation_id', $context['organisation_id'])
+            ->with(['driver.agency:id,name', 'driver.user:id,name,phone'])
+            ->latest()
+            ->paginate($filters['per_page'] ?? 15);
+
+        return response()->json([
+            'data' => $requests->getCollection()->map(fn (SupportRequest $supportRequest): array => [
+                'id' => $supportRequest->id,
+                'request_source' => 'driver',
+                'code' => 'SR-'.str_pad((string) $supportRequest->id, 6, '0', STR_PAD_LEFT),
+                'name' => $supportRequest->driver?->user?->name ?? 'Driver',
+                'agency_id' => $supportRequest->agency_id,
+                'agency' => $supportRequest->driver?->agency?->name,
+                'category' => ucfirst($supportRequest->topic),
+                'contact' => $supportRequest->driver?->user?->phone,
+                'priority' => 'Medium',
+                'assignee' => 'Support team',
+                'due' => $supportRequest->created_at?->toDateString(),
+                'status' => $supportRequest->status === 'closed' ? 'complete' : $supportRequest->status,
+            ]),
+            'meta' => [
+                'current_page' => $requests->currentPage(),
+                'last_page' => $requests->lastPage(),
+                'per_page' => $requests->perPage(),
+                'total' => $requests->total(),
+            ],
+        ]);
+    }
+
+    public function showDriverSupportRequest(Request $request, int $id): JsonResponse
+    {
+        $context = $this->supportContext($request);
+        $supportRequest = SupportRequest::query()
+            ->where('organisation_id', $context['organisation_id'])
+            ->with(['driver.agency:id,name', 'driver.user:id,name,phone'])
+            ->findOrFail($id);
+
+        $data = (new SupportRequestResource($supportRequest))->resolve($request);
+        $data['driver_name'] = $supportRequest->driver?->user?->name;
+        $data['agency'] = $supportRequest->driver?->agency?->name;
+        $data['status'] = $supportRequest->status === 'closed' ? 'complete' : $supportRequest->status;
+
+        return response()->json(['data' => $data]);
+    }
+
+    public function driverSupportRequestPhoto(Request $request, int $id): StreamedResponse
+    {
+        $context = $this->supportContext($request);
+        $supportRequest = SupportRequest::query()
+            ->where('organisation_id', $context['organisation_id'])
+            ->findOrFail($id);
+        abort_unless($supportRequest->photo_path && Storage::disk('local')->exists($supportRequest->photo_path), 404, 'Support request photo not found.');
+
+        return Storage::disk('local')->download($supportRequest->photo_path);
+    }
+
+    public function closeDriverSupportRequest(Request $request, int $id): JsonResponse
+    {
+        $context = $this->supportContext($request);
+        $supportRequest = SupportRequest::query()
+            ->where('organisation_id', $context['organisation_id'])
+            ->findOrFail($id);
+        abort_unless($supportRequest->status === 'open', 409, 'This support request is already closed.');
+        $supportRequest->update(['status' => 'closed']);
+        $data = (new SupportRequestResource($supportRequest))->resolve($request);
+        $data['status'] = 'complete';
+
+        return response()->json(['message' => 'Support request closed.', 'data' => $data]);
     }
 
     public function update(Request $request, string $module, int $id): JsonResponse
@@ -855,6 +950,7 @@ class AgencyOperationsController extends Controller
             return response()->json(['message' => 'Reconciliation status updated.', 'data' => $this->reconciliationResource((array) DB::table('reconciliation_records')->find($id))]);
         }
         if ($module === 'support') {
+            $this->authorizeSupportResolution($request, $context);
             $record = DB::table('support_tickets')->where('organisation_id', $context['organisation_id'])->when($agency, fn ($q) => $q->where('agency_id', $agency->id))->find($id);
             abort_unless($record, 404);
             $next = match ($values['action']) {
@@ -1176,12 +1272,60 @@ class AgencyOperationsController extends Controller
         $memberships = $user->memberships()->where('status', 'active')->with(['roles', 'agency'])->get();
         $superadminMembership = $memberships->first(fn (Membership $membership): bool => $membership->roles->contains('slug', 'superadmin'));
         if ($superadminMembership) {
-            return ['organisation_id' => $superadminMembership->organisation_id, 'agency_id' => null, 'superadmin' => true];
+            return ['organisation_id' => $superadminMembership->organisation_id, 'agency_id' => null, 'superadmin' => true, 'support_officer' => false];
+        }
+        $supportMembership = $memberships->first(fn (Membership $membership): bool => $membership->agency_id === null
+            && $membership->roles->contains('slug', 'support-officer')
+            && $membership->roles->flatMap->permissions->contains('code', 'support.read'));
+        if ($supportMembership && str_starts_with($permission, 'support.')) {
+            return ['organisation_id' => $supportMembership->organisation_id, 'agency_id' => null, 'superadmin' => false, 'support_officer' => true];
         }
         $membership = $memberships->first(fn (Membership $item): bool => $item->agency_id !== null && $item->roles->flatMap->permissions->contains('code', $permission));
         abort_unless($membership && $membership->agency?->status === 'active', 403, 'An active agency membership with the required permission is required.');
 
-        return ['organisation_id' => $membership->organisation_id, 'agency_id' => $membership->agency_id, 'superadmin' => false];
+        return ['organisation_id' => $membership->organisation_id, 'agency_id' => $membership->agency_id, 'superadmin' => false, 'support_officer' => false];
+    }
+
+    private function supportContext(Request $request): array
+    {
+        $context = $this->context($request, 'support.read');
+        abort_unless($context['superadmin'] || $context['support_officer'], 403, 'Only a superadmin or Support Officer can access driver support requests.');
+
+        return $context;
+    }
+
+    /**
+     * @return list<array{name: string, role: string}>
+     */
+    private function supportAssignees(int $organisationId): array
+    {
+        return Membership::query()
+            ->where('organisation_id', $organisationId)
+            ->whereNull('agency_id')
+            ->where('status', 'active')
+            ->whereHas('user', fn (Builder $query) => $query->where('status', 'active'))
+            ->whereHas('roles', fn (Builder $query) => $query->whereIn('slug', self::SUPPORT_STAFF_ROLE_SLUGS))
+            ->with(['user:id,name', 'roles:id,name,slug'])
+            ->get()
+            ->groupBy('user_id')
+            ->map(fn ($memberships): array => [
+                'name' => (string) $memberships->first()->user?->name,
+                'role' => $memberships->flatMap->roles
+                    ->whereIn('slug', self::SUPPORT_STAFF_ROLE_SLUGS)
+                    ->pluck('name')
+                    ->unique()
+                    ->implode(', '),
+            ])
+            ->filter(fn (array $assignee): bool => $assignee['name'] !== '')
+            ->values()
+            ->all();
+    }
+
+    private function authorizeSupportResolution(Request $request, array $context): void
+    {
+        if ($request->input('action') === 'complete') {
+            abort_unless($context['superadmin'] || $context['support_officer'], 403, 'Only a superadmin or Support Officer can close support tickets.');
+        }
     }
 
     private function agency(array $context, ?int $agencyId): Agency
@@ -1201,6 +1345,10 @@ class AgencyOperationsController extends Controller
 
     private function permissionFor(string $module): string
     {
+        if ($module === 'support') {
+            return 'support.read';
+        }
+
         if ($module === 'contracts') {
             return 'manage_organisations';
         }

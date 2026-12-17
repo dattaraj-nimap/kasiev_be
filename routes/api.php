@@ -80,6 +80,13 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_organisations');
 
         Route::get('workspace/options', [AgencyOperationsController::class, 'options']);
+        Route::get('workspace/driver-support-requests', [AgencyOperationsController::class, 'driverSupportRequests']);
+        Route::get('workspace/driver-support-requests/{id}', [AgencyOperationsController::class, 'showDriverSupportRequest'])
+            ->whereNumber('id')->name('api.v1.workspace.driver-support-requests.show');
+        Route::get('workspace/driver-support-requests/{id}/photo', [AgencyOperationsController::class, 'driverSupportRequestPhoto'])
+            ->whereNumber('id')->name('api.v1.workspace.driver-support-requests.photo');
+        Route::post('workspace/driver-support-requests/{id}/close', [AgencyOperationsController::class, 'closeDriverSupportRequest'])
+            ->whereNumber('id');
         Route::get('workspace/users/options', [WorkspaceUserController::class, 'options']);
         Route::get('workspace/users', [WorkspaceUserController::class, 'index']);
         Route::post('workspace/users', [WorkspaceUserController::class, 'store']);
@@ -182,8 +189,8 @@ Route::prefix('v1')->group(function (): void {
         Route::get('agency/driver-support-requests/{supportRequest}/photo', [AgencyDriverOperationsController::class, 'supportRequestPhoto'])
             ->middleware('permission:manage_drivers')
             ->name('api.v1.agency.driver-support-requests.photo');
-        Route::post('agency/driver-support-requests/{supportRequest}/close', [AgencyDriverOperationsController::class, 'closeSupportRequest'])
-            ->middleware('permission:manage_drivers');
+        Route::post('agency/driver-support-requests/{id}/close', [AgencyOperationsController::class, 'closeDriverSupportRequest'])
+            ->whereNumber('id');
 
         Route::get('agencies', [AgencyController::class, 'index'])
             ->middleware('permission:manage_agencies');

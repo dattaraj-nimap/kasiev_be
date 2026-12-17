@@ -17,6 +17,12 @@ class SupportRequestResource extends JsonResource
     {
         /** @var SupportRequest $supportRequest */
         $supportRequest = $this->resource;
+        $photoRoute = $request->routeIs('api.v1.workspace.driver-support-requests.show')
+            ? 'api.v1.workspace.driver-support-requests.photo'
+            : ($request->routeIs('api.v1.agency.driver-support-requests.index')
+                ? 'api.v1.agency.driver-support-requests.photo'
+                : 'api.v1.driver.support-requests.photo');
+        $photoRouteParameter = $photoRoute === 'api.v1.workspace.driver-support-requests.photo' ? 'id' : 'supportRequest';
 
         return [
             'id' => $supportRequest->id,
@@ -27,12 +33,7 @@ class SupportRequestResource extends JsonResource
             'location' => $supportRequest->location,
             'has_photo' => $supportRequest->photo_path !== null,
             'photo_url' => $supportRequest->photo_path
-                ? route(
-                    $request->routeIs('api.v1.agency.driver-support-requests.index')
-                        ? 'api.v1.agency.driver-support-requests.photo'
-                        : 'api.v1.driver.support-requests.photo',
-                    ['supportRequest' => $supportRequest->getKey()],
-                )
+                ? route($photoRoute, [$photoRouteParameter => $supportRequest->getKey()])
                 : null,
             'status' => $supportRequest->status,
             'created_at' => $supportRequest->created_at?->toISOString(),
