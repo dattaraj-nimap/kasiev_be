@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\AccessControlController;
 use App\Http\Controllers\Api\V1\AdminAgencyManagementController;
 use App\Http\Controllers\Api\V1\AdminAuditController;
 use App\Http\Controllers\Api\V1\AdminDashboardController;
+use App\Http\Controllers\Api\V1\AdminNotificationSettingController;
 use App\Http\Controllers\Api\V1\AdminInvoiceController;
 use App\Http\Controllers\Api\V1\AdminReportsController;
 use App\Http\Controllers\Api\V1\AdminVehicleController;
@@ -35,6 +36,7 @@ Route::prefix('v1')->group(function (): void {
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:6,1');
     Route::post('driver/auth/login', [AuthController::class, 'driverLogin'])->middleware('throttle:6,1');
     Route::get('regions', [RegionController::class, 'index']);
+    Route::get('districts', [RegionController::class, 'districts']);
     Route::post('agent-applications', [AgentApplicationController::class, 'store'])
         ->middleware('throttle:6,1')
         ->name('api.v1.agent-applications.store');
@@ -78,6 +80,18 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_organisations');
         Route::patch('admin/access-control/roles/{role}/permissions', [AccessControlController::class, 'update'])
             ->middleware('permission:manage_organisations');
+        Route::get('admin/notification-settings', [AdminNotificationSettingController::class, 'index'])
+            ->middleware('permission:manage_organisations');
+        Route::put('admin/notification-settings', [AdminNotificationSettingController::class, 'updateBulk'])
+            ->middleware('permission:manage_organisations');
+        Route::post('admin/notification-settings/reset', [AdminNotificationSettingController::class, 'resetDefaults'])
+            ->middleware('permission:manage_organisations');
+        Route::post('admin/notification-settings/{id}/test', [AdminNotificationSettingController::class, 'sendTest'])
+            ->whereNumber('id')->middleware('permission:manage_organisations');
+
+        Route::get('workspace/notifications', [AgencyNotificationController::class, 'index']);
+        Route::post('workspace/notifications/read-all', [AgencyNotificationController::class, 'markAllAsRead']);
+        Route::patch('workspace/notifications/{notificationId}/read', [AgencyNotificationController::class, 'markAsRead']);
 
         Route::get('workspace/dashboard', [AdminDashboardController::class, 'workspace']);
         Route::get('workspace/options', [AgencyOperationsController::class, 'options']);
