@@ -10,6 +10,7 @@ use App\Models\Application;
 use App\Models\Organisation;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\NotificationDispatcher;
 use App\Support\SimplePdfDocument;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -101,6 +102,13 @@ class AgentApplicationController extends Controller
 
             return $application;
         });
+
+        $details = $application->details ?? [];
+        NotificationDispatcher::send('agent_applied', (int) $organisation->getKey(), [
+            'agency_name' => $details['name'] ?? 'Applicant',
+            'application_code' => 'AGT-APP-' . $application->getKey(),
+            'email' => $details['email'] ?? '',
+        ]);
 
         return response()->json([
             'message' => 'Agent application submitted successfully.',
@@ -209,9 +217,22 @@ class AgentApplicationController extends Controller
             ]);
         });
 
+        $application->refresh();
+        $details = $application->details ?? [];
+        $applicant = $application->applicant_user_id ? User::query()->find($application->applicant_user_id) : null;
+        NotificationDispatcher::send('agent_application_decided', (int) $organisation->getKey(), [
+            'applicant_name' => $details['contact_name'] ?? ($details['name'] ?? 'Applicant'),
+            'agency_name' => $details['name'] ?? 'Agency',
+            'decision' => 'approved',
+            'decision_note' => 'Your agency account is now active. You can sign in with your registered email and password.',
+        ], [
+            'users' => $applicant ? [$applicant] : [],
+            'emails' => isset($details['email']) ? [$details['email']] : [],
+        ]);
+
         return response()->json([
             'message' => 'Agent application approved and agency created successfully.',
-            'data' => new AgentApplicationResource($application->refresh()),
+            'data' => new AgentApplicationResource($application),
         ]);
     }
 
@@ -235,9 +256,20 @@ class AgentApplicationController extends Controller
             $this->recordAudit($request, 'agent_application.rejected', $organisation, $application, []);
         });
 
+        $application->refresh();
+        $details = $application->details ?? [];
+        NotificationDispatcher::send('agent_application_decided', (int) $organisation->getKey(), [
+            'applicant_name' => $details['contact_name'] ?? ($details['name'] ?? 'Applicant'),
+            'agency_name' => $details['name'] ?? 'Agency',
+            'decision' => 'rejected',
+            'decision_note' => $validated['review_note'],
+        ], [
+            'emails' => isset($details['email']) ? [$details['email']] : [],
+        ]);
+
         return response()->json([
             'message' => 'Agent application rejected.',
-            'data' => new AgentApplicationResource($application->refresh()),
+            'data' => new AgentApplicationResource($application),
         ]);
     }
 

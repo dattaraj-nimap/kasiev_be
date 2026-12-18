@@ -8,6 +8,7 @@ use App\Models\Membership;
 use App\Models\Region;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\NotificationDispatcher;
 use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -105,6 +106,16 @@ class WorkspaceUserController extends Controller
             return $membership->load(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name']);
         });
 
+        NotificationDispatcher::send('agency_user_changed', (int) $context['organisation_id'], [
+            'user_name' => $membership->user->name,
+            'role_name' => $role->name,
+            'action_label' => 'Account created',
+            'agency_name' => $agency?->name ?? 'Organisation',
+        ], [
+            'agency_id' => $agency?->id,
+            'users' => [$membership->user],
+        ]);
+
         return response()->json(['message' => 'User account created in draft status.', 'data' => $this->resource($membership, true)], 201);
     }
 
@@ -149,7 +160,18 @@ class WorkspaceUserController extends Controller
             $this->audit($request, $context, $membership, 'workspace.user_updated', ['fields' => array_keys($values)]);
         });
 
-        return response()->json(['message' => 'User account updated.', 'data' => $this->resource($membership->fresh()->load(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name']), true)]);
+        $fresh = $membership->fresh()->load(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name']);
+        NotificationDispatcher::send('agency_user_changed', (int) $context['organisation_id'], [
+            'user_name' => $fresh->user->name,
+            'role_name' => $fresh->roles->pluck('name')->implode(', ') ?: 'User',
+            'action_label' => 'Profile / role updated',
+            'agency_name' => $fresh->agency?->name ?? 'Organisation',
+        ], [
+            'agency_id' => $fresh->agency_id,
+            'users' => [$fresh->user],
+        ]);
+
+        return response()->json(['message' => 'User account updated.', 'data' => $this->resource($fresh, true)]);
     }
 
     public function status(Request $request, int $id): JsonResponse
@@ -169,7 +191,18 @@ class WorkspaceUserController extends Controller
             $this->audit($request, $context, $membership, 'workspace.user_'.$values['action'], ['note' => $values['note'] ?? null]);
         });
 
-        return response()->json(['message' => 'User status updated.', 'data' => $this->resource($membership->fresh()->load(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name']), true)]);
+        $fresh = $membership->fresh()->load(['user.region:id,name', 'roles:id,slug,name', 'agency.region:id,name']);
+        NotificationDispatcher::send('agency_user_changed', (int) $context['organisation_id'], [
+            'user_name' => $fresh->user->name,
+            'role_name' => $fresh->roles->pluck('name')->implode(', ') ?: 'User',
+            'action_label' => $values['action'] === 'active' ? 'Account activated' : 'Account disabled',
+            'agency_name' => $fresh->agency?->name ?? 'Organisation',
+        ], [
+            'agency_id' => $fresh->agency_id,
+            'users' => [$fresh->user],
+        ]);
+
+        return response()->json(['message' => 'User status updated.', 'data' => $this->resource($fresh, true)]);
     }
 
     public function pdf(Request $request, int $id): Response

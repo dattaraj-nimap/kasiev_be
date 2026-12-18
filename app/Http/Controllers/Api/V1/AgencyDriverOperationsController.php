@@ -15,6 +15,7 @@ use App\Models\Organisation;
 use App\Models\Payment;
 use App\Models\SupportRequest;
 use App\Models\User;
+use App\Services\NotificationDispatcher;
 use App\Models\Vehicle;
 use App\Services\PesapalClient;
 use Illuminate\Database\Eloquent\Builder;
@@ -313,6 +314,18 @@ class AgencyDriverOperationsController extends Controller
             return $payment->load('lease:id,lease_number');
         });
 
+        $payment->loadMissing('driver.user');
+        NotificationDispatcher::send('payment_reviewed', (int) $payment->organisation_id, [
+            'driver_name' => $payment->driver?->user?->name ?? 'Driver',
+            'reference' => $payment->reference ?: ('PAY-' . $payment->id),
+            'amount' => number_format((float) $payment->amount, 0),
+            'decision' => 'approved',
+            'review_note' => 'Confirmed and installment marked paid.',
+        ], [
+            'agency_id' => $payment->agency_id,
+            'users' => $payment->driver?->user ? [$payment->driver->user] : [],
+        ]);
+
         return response()->json([
             'message' => 'Payment confirmed and installment marked paid.',
             'data' => new PaymentResource($payment),
@@ -333,6 +346,18 @@ class AgencyDriverOperationsController extends Controller
             'reviewed_at' => now(),
         ]);
         $this->recordAudit($request, 'driver.payment_rejected', $payment, []);
+
+        $payment->loadMissing('driver.user');
+        NotificationDispatcher::send('payment_reviewed', (int) $payment->organisation_id, [
+            'driver_name' => $payment->driver?->user?->name ?? 'Driver',
+            'reference' => $payment->reference ?: ('PAY-' . $payment->id),
+            'amount' => number_format((float) $payment->amount, 0),
+            'decision' => 'rejected',
+            'review_note' => $validated['review_note'],
+        ], [
+            'agency_id' => $payment->agency_id,
+            'users' => $payment->driver?->user ? [$payment->driver->user] : [],
+        ]);
 
         return response()->json([
             'message' => 'Payment returned to the driver. The installment remains due.',
@@ -450,6 +475,20 @@ class AgencyDriverOperationsController extends Controller
 
             return $lease->load('vehicle');
         });
+
+        $driver->loadMissing('user');
+        $vehicleLabel = $lease->vehicle
+            ? trim(($lease->vehicle->registration_number ?: '') . ($lease->vehicle->model ? ' · ' . $lease->vehicle->model : ''))
+            : 'Assigned vehicle';
+        NotificationDispatcher::send('lease_activated', (int) $lease->organisation_id, [
+            'lease_number' => $lease->lease_number ?: ('LEASE-' . $lease->id),
+            'driver_name' => $driver->user?->name ?? 'Driver',
+            'vehicle' => $vehicleLabel,
+            'amount' => number_format((float) $lease->total_amount, 0),
+        ], [
+            'agency_id' => $lease->agency_id,
+            'users' => $driver->user ? [$driver->user] : [],
+        ]);
 
         return response()->json([
             'message' => 'Pending lease created. Complete the vehicle handover to activate the lease and start installments.',

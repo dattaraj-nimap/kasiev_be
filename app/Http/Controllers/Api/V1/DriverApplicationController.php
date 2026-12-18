@@ -16,6 +16,7 @@ use App\Models\Organisation;
 use App\Models\Role;
 use App\Models\User;
 use App\Notifications\DriverEnrollmentNotification;
+use App\Services\NotificationDispatcher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -42,6 +43,14 @@ class DriverApplicationController extends Controller
         $this->ensureEmailIsAvailable($details['email']);
 
         $application = $this->createApplication($request, $organisation, $agency, $details, 'review');
+
+        NotificationDispatcher::send('driver_applied_or_invited', (int) $organisation->getKey(), [
+            'driver_name' => $details['name'] ?? 'Driver',
+            'driver_code' => 'DRV-APP-' . $application->getKey(),
+            'agency_name' => $agency->name,
+        ], [
+            'agency_id' => $agency->getKey(),
+        ]);
 
         return response()->json([
             'message' => 'Driver application submitted. The agency will review it before account setup.',
@@ -354,6 +363,16 @@ class DriverApplicationController extends Controller
             ]);
         }
 
+        NotificationDispatcher::send('driver_application_decided', (int) $application->organisation_id, [
+            'driver_name' => $details['name'] ?? 'Driver',
+            'agency_name' => $application->agency?->name ?? 'Agency',
+            'decision' => 'approved',
+            'decision_note' => 'Enrollment instructions have been sent.',
+        ], [
+            'agency_id' => $application->agency_id,
+            'emails' => isset($details['email']) ? [$details['email']] : [],
+        ]);
+
         return response()->json([
             'message' => $emailSent
                 ? 'Driver application approved. Enrollment instructions were emailed to the driver.'
@@ -376,6 +395,17 @@ class DriverApplicationController extends Controller
             'reviewed_at' => now(),
         ]);
         $this->recordAudit($request, 'driver.application_rejected', $application, []);
+
+        $details = $application->details ?? [];
+        NotificationDispatcher::send('driver_application_decided', (int) $application->organisation_id, [
+            'driver_name' => $details['name'] ?? 'Driver',
+            'agency_name' => $application->agency?->name ?? 'Agency',
+            'decision' => 'rejected',
+            'decision_note' => $validated['review_note'],
+        ], [
+            'agency_id' => $application->agency_id,
+            'emails' => isset($details['email']) ? [$details['email']] : [],
+        ]);
 
         return response()->json([
             'message' => 'Driver application rejected.',
