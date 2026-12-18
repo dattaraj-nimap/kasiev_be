@@ -73,11 +73,37 @@ class AgencyOperationsController extends Controller
         $vehicles = Vehicle::query()->where('organisation_id', $context['organisation_id'])
             ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
             ->where('status', 'available')->orderBy('registration_number')->get(['id', 'agency_id', 'registration_number', 'manufacturer', 'model']);
+        $overdueInstallments = $request->boolean('include_overdue_installments')
+            ? Installment::query()
+                ->where('status', 'due')
+                ->whereDate('due_date', '<', now('Africa/Dar_es_Salaam')->toDateString())
+                ->whereHas('lease', fn (Builder $query) => $query
+                    ->where('organisation_id', $context['organisation_id'])
+                    ->when($agencyId, fn (Builder $leaseQuery) => $leaseQuery->where('agency_id', $agencyId)))
+                ->whereHas('lease.driver.user', fn (Builder $query) => $query->whereNotNull('phone')->where('phone', '!=', ''))
+                ->with(['lease:id,lease_number,agency_id,driver_id', 'lease.driver.user:id,name,phone'])
+                ->orderBy('due_date')
+                ->get()
+                ->map(fn (Installment $installment): array => [
+                    'id' => $installment->id,
+                    'lease_id' => $installment->lease_id,
+                    'agency_id' => $installment->lease->agency_id,
+                    'lease_number' => $installment->lease->lease_number,
+                    'installment_number' => $installment->installment_number,
+                    'driver_id' => $installment->lease->driver_id,
+                    'driver_name' => $installment->lease->driver?->user?->name,
+                    'contact' => $installment->lease->driver?->user?->phone,
+                    'amount' => $installment->amount,
+                    'due_date' => $installment->due_date?->toDateString(),
+                ])
+                ->values()
+            : [];
 
         return response()->json(['data' => [
             'agencies' => $agencies,
             'drivers' => $drivers->map(fn (Driver $driver): array => ['id' => $driver->id, 'agency_id' => $driver->agency_id, 'driver_number' => $driver->driver_number, 'name' => $driver->user?->name, 'phone' => $driver->user?->phone]),
             'leases' => $leases->map(fn (Lease $lease): array => ['id' => $lease->id, 'agency_id' => $lease->agency_id, 'lease_number' => $lease->lease_number, 'driver_id' => $lease->driver_id, 'driver_name' => $lease->driver?->user?->name, 'vehicle_id' => $lease->vehicle_id, 'vehicle' => $lease->vehicle?->registration_number]),
+            'overdue_installments' => $overdueInstallments,
             'vehicles' => $vehicles,
             'handover_vehicles' => Vehicle::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->where('status', 'assigned')->orderBy('registration_number')->get(['id', 'agency_id', 'registration_number', 'manufacturer', 'model']),
             'payments' => Payment::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->whereIn('status', ['received', 'paid'])->orderByDesc('id')->get(['id', 'agency_id', 'reference', 'amount', 'payment_method', 'status'])->map(fn (Payment $payment): array => ['id' => $payment->id, 'agency_id' => $payment->agency_id, 'name' => 'PAY-'.$payment->id.' · TZS '.number_format((float) $payment->amount, 0).' ('.$payment->reference.')', 'reference' => $payment->reference, 'amount' => $payment->amount, 'channel' => $payment->channel ?? $payment->payment_method, 'status' => $payment->status]),
@@ -193,7 +219,7 @@ class AgencyOperationsController extends Controller
                 'total_amount' => ['required', 'numeric', 'gt:0'], 'deposit' => ['nullable', 'numeric', 'min:0'], 'daily_installment' => ['required', 'numeric', 'gt:0'], 'graceDays' => ['nullable', 'integer', 'min:0', 'max:90'], 'method' => ['nullable', 'string', 'max:60'], 'rationale' => ['nullable', 'string', 'max:150'],
                 'disclosureVersion' => ['nullable', 'string', 'max:100'], 'disclosureDate' => ['nullable', 'date_format:Y-m-d'], 'feeDisclosure' => ['nullable', 'string', 'max:4000'], 'ownershipTerms' => ['nullable', 'string', 'max:4000'], 'earlySettlement' => ['nullable', 'string', 'max:4000'], 'defaultTerms' => ['nullable', 'string', 'max:4000'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
             ]),
-            'arrears' => $request->validate(['leaseRef' => ['required', 'integer'], 'name' => ['required', 'string', 'max:150'], 'amount' => ['required', 'numeric', 'gt:0'], 'due' => ['required', 'date_format:Y-m-d'], 'contact' => ['required', 'string', 'max:30'], 'reason' => ['nullable', 'string', 'max:150'], 'reminder' => ['nullable', 'string', 'max:150'], 'priority' => ['nullable', 'in:Low,Medium,High,Critical'], 'nextContact' => ['nullable', 'date_format:Y-m-d'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]),
+            'arrears' => $request->validate(['installment_id' => ['required', 'integer'], 'reason' => ['nullable', 'string', 'max:150'], 'reminder' => ['nullable', 'string', 'max:150'], 'priority' => ['nullable', 'in:Low,Medium,High,Critical'], 'nextContact' => ['nullable', 'date_format:Y-m-d'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]),
             'clearance' => $request->validate(['name' => ['required', 'string', 'max:150'], 'leaseRef' => ['required', 'integer'], 'vehicleRef' => ['required', 'integer'], 'driverRef' => ['required', 'integer'], 'date' => ['required', 'date_format:Y-m-d'], 'transferDate' => ['nullable', 'date_format:Y-m-d'], 'amount' => ['required', 'numeric', 'gt:0', 'max:999999999999'], 'authority' => ['nullable', 'string', 'max:150'], 'certificate' => ['nullable', 'string', 'max:150'], 'checklist' => ['nullable', 'string', 'max:150'], 'notes' => ['nullable', 'string', 'max:700'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]),
             'contracts' => $this->validateContract($request),
             'handovers' => $this->validateHandover($request),
@@ -266,6 +292,22 @@ class AgencyOperationsController extends Controller
             $attachmentName = $record['attachment_name'] ?? null;
             unset($record['attachment_path'], $record['attachment_name']);
             $record['attachment'] = $hasAttachment ? ['available' => true, 'name' => $attachmentName, 'download_url' => route('api.v1.workspace.attachment', ['module' => 'arrears', 'id' => $record['id']])] : null;
+            $record['assignee_name'] = $record['assigned_to_user_id']
+                ? User::query()->whereKey($record['assigned_to_user_id'])->value('name')
+                : null;
+            $record['eligible_assignees'] = Membership::query()
+                ->where('organisation_id', $record['organisation_id'])
+                ->where('agency_id', $record['agency_id'])
+                ->where('status', 'active')
+                ->whereHas('user', fn (Builder $query) => $query->where('status', 'active'))
+                ->whereHas('roles', fn (Builder $query) => $query->where('slug', 'collection-agent'))
+                ->with('user:id,name')
+                ->get()
+                ->map(fn (Membership $membership): array => ['id' => $membership->user_id, 'name' => $membership->user->name])
+                ->values();
+            $record['installment'] = $record['installment_id']
+                ? Installment::query()->whereKey($record['installment_id'])->first(['id', 'installment_number', 'due_date', 'amount', 'status'])
+                : null;
         }
         if ($module === 'clearance') {
             return response()->json(['data' => $this->clearanceResource((array) $record)]);
@@ -416,8 +458,8 @@ class AgencyOperationsController extends Controller
         $row = DB::table('arrears_records')->where('organisation_id', $context['organisation_id'])->when($agency, fn ($q) => $q->where('agency_id', $agency->id))->find($id);
         abort_unless($row, 404);
         abort_if($row->status === 'complete', 409, 'Completed arrears records cannot be edited.');
-        $values = $request->validate(['name' => ['sometimes', 'string', 'max:150'], 'amount' => ['sometimes', 'numeric', 'gt:0'], 'due' => ['sometimes', 'date_format:Y-m-d'], 'contact' => ['sometimes', 'string', 'max:30'], 'reason' => ['sometimes', 'nullable', 'string', 'max:150'], 'reminder' => ['sometimes', 'nullable', 'string', 'max:150'], 'priority' => ['sometimes', 'in:Low,Medium,High,Critical'], 'nextContact' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'notes' => ['sometimes', 'nullable', 'string', 'max:2000'], 'attachment' => ['sometimes', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]);
-        $map = ['due' => 'due_date', 'nextContact' => 'next_contact'];
+        $values = $request->validate(['reason' => ['sometimes', 'nullable', 'string', 'max:150'], 'reminder' => ['sometimes', 'nullable', 'string', 'max:150'], 'priority' => ['sometimes', 'in:Low,Medium,High,Critical'], 'nextContact' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'notes' => ['sometimes', 'nullable', 'string', 'max:2000'], 'attachment' => ['sometimes', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]);
+        $map = ['nextContact' => 'next_contact'];
         unset($values['attachment']);
         DB::table('arrears_records')->where('id', $id)->update(collect($values)->mapWithKeys(fn ($value, $key) => [$map[$key] ?? $key => $value])->put('updated_at', now())->all());
         if ($request->file('attachment')) {
@@ -768,7 +810,7 @@ class AgencyOperationsController extends Controller
             if ($assigneeUser) {
                 NotificationDispatcher::send('support_assigned', (int) $context['organisation_id'], [
                     'assignee_name' => $assigneeUser->name,
-                    'ticket_code' => $record->code ?: ('SUP-' . $id),
+                    'ticket_code' => $record->code ?: ('SUP-'.$id),
                     'ticket_name' => $values['name'],
                 ], [
                     'users' => [$assigneeUser],
@@ -849,7 +891,7 @@ class AgencyOperationsController extends Controller
     {
         $this->ensureModule($module);
         $context = $this->context($request, $this->permissionFor($module));
-        $values = $request->validate(['action' => ['required', 'string', 'max:30'], 'note' => ['nullable', 'string', 'max:2000'], 'agency_id' => ['sometimes', 'integer']]);
+        $values = $request->validate(['action' => ['required', 'string', 'max:30'], 'note' => ['nullable', 'string', 'max:2000'], 'agency_id' => ['sometimes', 'integer'], 'assigned_to_user_id' => ['required_if:action,assigned', 'integer']]);
         $agencyId = $context['agency_id'] ?? ($values['agency_id'] ?? null);
         $agency = $agencyId ? $this->agency($context, $agencyId) : null;
 
@@ -872,9 +914,31 @@ class AgencyOperationsController extends Controller
                 'assigned' => 'assigned', 'complete' => 'complete', default => throw new HttpException(422, 'Unsupported arrears action.')
             };
             abort_if($record->status === 'complete', 409, 'Completed arrears records cannot be changed.');
-            DB::table('arrears_records')->where('id', $id)->update(['status' => $next, 'updated_at' => now()]);
+            if ($next === 'complete' && $record->installment_id) {
+                $installmentStatus = Installment::query()->whereKey($record->installment_id)->value('status');
+                abort_unless($installmentStatus === 'paid', 409, 'The linked overdue installment must be paid before completing this arrears case.');
+            }
+            $update = ['status' => $next, 'updated_at' => now()];
+            if ($next === 'assigned') {
+                $assignee = Membership::query()
+                    ->where('organisation_id', $context['organisation_id'])
+                    ->where('agency_id', $record->agency_id)
+                    ->where('status', 'active')
+                    ->where('user_id', $values['assigned_to_user_id'])
+                    ->whereHas('user', fn (Builder $query) => $query->where('status', 'active'))
+                    ->whereHas('roles', fn (Builder $query) => $query->where('slug', 'collection-agent'))
+                    ->exists();
+                abort_unless($assignee, 422, 'Select an active collector from this agency.');
+                $update['assigned_to_user_id'] = $values['assigned_to_user_id'];
+            }
+            DB::table('arrears_records')->where('id', $id)->update($update);
 
-            return response()->json(['message' => 'Arrears status updated.', 'data' => DB::table('arrears_records')->find($id)]);
+            $updatedRecord = (array) DB::table('arrears_records')->find($id);
+            $updatedRecord['assignee_name'] = $updatedRecord['assigned_to_user_id']
+                ? User::query()->whereKey($updatedRecord['assigned_to_user_id'])->value('name')
+                : null;
+
+            return response()->json(['message' => 'Arrears status updated.', 'data' => $updatedRecord]);
         }
         if ($module === 'clearance') {
             $record = DB::table('clearance_records')->where('organisation_id', $context['organisation_id'])->when($agency, fn ($q) => $q->where('agency_id', $agency->id))->find($id);
@@ -986,7 +1050,7 @@ class AgencyOperationsController extends Controller
                 if ($assigneeUser) {
                     NotificationDispatcher::send('support_assigned', (int) $context['organisation_id'], [
                         'assignee_name' => $assigneeUser->name,
-                        'ticket_code' => $record->code ?: ('SUP-' . $id),
+                        'ticket_code' => $record->code ?: ('SUP-'.$id),
                         'ticket_name' => $record->name,
                     ], [
                         'users' => [$assigneeUser],
@@ -997,7 +1061,7 @@ class AgencyOperationsController extends Controller
                 $assigneeUser = ! empty($record->assignee) ? User::query()->where('name', $record->assignee)->where('status', 'active')->first() : null;
                 $users = array_values(array_filter([$requester, $assigneeUser]));
                 NotificationDispatcher::send('support_closed', (int) $context['organisation_id'], [
-                    'ticket_code' => $record->code ?: ('SUP-' . $id),
+                    'ticket_code' => $record->code ?: ('SUP-'.$id),
                     'ticket_name' => $record->name,
                     'status' => 'resolved',
                     'resolution_note' => $values['note'] ?? '',
@@ -1215,11 +1279,25 @@ class AgencyOperationsController extends Controller
 
     private function storeArrears(Request $request, Agency $agency, array $context, array $values): JsonResponse
     {
-        $lease = Lease::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->with('driver')->findOrFail($values['leaseRef']);
+        $installment = Installment::query()
+            ->whereKey($values['installment_id'])
+            ->where('status', 'due')
+            ->whereDate('due_date', '<', now('Africa/Dar_es_Salaam')->toDateString())
+            ->whereHas('lease', fn (Builder $query) => $query
+                ->where('organisation_id', $context['organisation_id'])
+                ->where('agency_id', $agency->id))
+            ->with('lease.driver.user:id,name,phone')
+            ->first();
+        abort_unless($installment, 422, 'Select an overdue unpaid installment from this agency.');
+        abort_if(DB::table('arrears_records')->where('installment_id', $installment->id)->exists(), 409, 'An arrears case already exists for this overdue installment.');
+
+        $lease = $installment->lease;
+        $driverUser = $lease->driver?->user;
+        abort_unless($driverUser?->name && $driverUser?->phone, 422, 'The linked driver must have a name and contact number before arrears can be created.');
         $attachment = $request->file('attachment');
         $id = DB::table('arrears_records')->insertGetId([
-            'organisation_id' => $context['organisation_id'], 'agency_id' => $agency->id, 'driver_id' => $lease->driver_id, 'lease_id' => $lease->id, 'created_by_user_id' => $request->user()->id,
-            'name' => $values['name'], 'amount' => $values['amount'], 'due_date' => $values['due'], 'contact' => $values['contact'], 'reason' => $values['reason'] ?? null, 'reminder' => $values['reminder'] ?? null, 'priority' => $values['priority'] ?? 'Medium',
+            'organisation_id' => $context['organisation_id'], 'agency_id' => $agency->id, 'driver_id' => $lease->driver_id, 'lease_id' => $lease->id, 'installment_id' => $installment->id, 'created_by_user_id' => $request->user()->id,
+            'name' => $driverUser->name, 'amount' => $installment->amount, 'due_date' => $installment->due_date, 'contact' => $driverUser->phone, 'reason' => $values['reason'] ?? null, 'reminder' => $values['reminder'] ?? null, 'priority' => $values['priority'] ?? 'Medium',
             'next_contact' => $values['nextContact'] ?? null, 'notes' => $values['notes'] ?? null, 'attachment_path' => $attachment?->store('arrears-documents', 'local'), 'attachment_name' => $attachment?->getClientOriginalName(), 'status' => 'open', 'created_at' => now(), 'updated_at' => now(),
         ]);
 

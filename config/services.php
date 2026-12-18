@@ -17,7 +17,7 @@ return [
     ],
 
     'kasiev' => [
-        'frontend_url' => 'https://kasiev.freehosting.dev/frontend',
+        'frontend_url' => 'http://localhost/kasiev/frontend',
     ],
 
     /*
