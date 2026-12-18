@@ -233,6 +233,16 @@ class DriverPortalController extends Controller
         return response()->json(['data' => $alerts]);
     }
 
+    public function supportCategories(): JsonResponse
+    {
+        $categories = \Illuminate\Support\Facades\DB::table('support_categories')
+            ->where('active', true)
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        return response()->json(['data' => $categories]);
+    }
+
     public function supportRequests(Request $request): AnonymousResourceCollection
     {
         $driver = $this->currentDriver($request);

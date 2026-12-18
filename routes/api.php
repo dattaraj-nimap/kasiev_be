@@ -79,6 +79,7 @@ Route::prefix('v1')->group(function (): void {
         Route::patch('admin/access-control/roles/{role}/permissions', [AccessControlController::class, 'update'])
             ->middleware('permission:manage_organisations');
 
+        Route::get('workspace/dashboard', [AdminDashboardController::class, 'workspace']);
         Route::get('workspace/options', [AgencyOperationsController::class, 'options']);
         Route::get('workspace/driver-support-requests', [AgencyOperationsController::class, 'driverSupportRequests']);
         Route::get('workspace/driver-support-requests/{id}', [AgencyOperationsController::class, 'showDriverSupportRequest'])
@@ -115,6 +116,7 @@ Route::prefix('v1')->group(function (): void {
             Route::get('payments/pesapal/{payment}', [PesapalPaymentController::class, 'status'])->middleware('permission:submit_own_payment');
             Route::post('payments/pesapal/{payment}/complete', [PesapalPaymentController::class, 'complete'])->middleware('permission:submit_own_payment');
             Route::get('alerts', [DriverPortalController::class, 'alerts'])->middleware('permission:view_own_profile');
+            Route::get('support-categories', [DriverPortalController::class, 'supportCategories'])->middleware('permission:view_own_profile');
             Route::get('support-requests', [DriverPortalController::class, 'supportRequests'])->middleware('permission:view_own_profile');
             Route::post('support-requests', [DriverPortalController::class, 'storeSupportRequest'])->middleware('permission:view_own_profile');
             Route::get('support-requests/{supportRequest}/photo', [DriverPortalController::class, 'supportPhoto'])
