@@ -181,6 +181,7 @@ class AccessControlController extends Controller
         }
 
         return $matrix;
+        
     }
 }
 
