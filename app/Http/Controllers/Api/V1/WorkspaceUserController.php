@@ -20,15 +20,21 @@ use Illuminate\Validation\Rules\Password;
 
 class WorkspaceUserController extends Controller
 {
-    private const ROLES = ['superadmin', 'agent-admin-owner', 'agent-manager', 'collection-agent', 'driver'];
+    private const AGENCY_ROLES = ['agent-admin-owner', 'agent-manager', 'collection-agent', 'driver'];
+    private const EXCLUDED_SUPERADMIN_ADD_ROLES = ['superadmin', 'driver', 'agent-admin-owner', 'agent-manager', 'collection-agent'];
 
     public function options(Request $request): JsonResponse
     {
         $context = $this->context($request);
-        $roles = $context['superadmin'] ? self::ROLES : ['agent-manager', 'collection-agent'];
+        $rolesQuery = Role::query()->whereNull('organisation_id')->orderBy('name');
+        if ($context['superadmin']) {
+            $rolesQuery->whereNotIn('slug', self::EXCLUDED_SUPERADMIN_ADD_ROLES);
+        } else {
+            $rolesQuery->whereIn('slug', ['agent-manager', 'collection-agent']);
+        }
 
         return response()->json(['data' => [
-            'roles' => Role::query()->whereNull('organisation_id')->whereIn('slug', $roles)->orderBy('name')->get(['id', 'slug', 'name']),
+            'roles' => $rolesQuery->get(['id', 'slug', 'name']),
             'regions' => Region::query()->where('active', true)->orderBy('name')->get(['id', 'name']),
             'agencies' => $context['superadmin'] ? Agency::query()->where('organisation_id', $context['organisation_id'])->where('status', 'active')->orderBy('name')->get(['id', 'name', 'region_id']) : [],
         ]]);
@@ -37,9 +43,12 @@ class WorkspaceUserController extends Controller
     public function index(Request $request): JsonResponse
     {
         $context = $this->context($request);
+        $allowedRoles = $context['superadmin']
+            ? Role::query()->whereNull('organisation_id')->pluck('slug')->all()
+            : ['agent-admin-owner', 'agent-manager', 'collection-agent'];
         $filters = $request->validate([
             'search' => ['sometimes', 'string', 'max:180'], 'status' => ['sometimes', 'in:draft,active,disabled'],
-            'role' => ['sometimes', Rule::in($context['superadmin'] ? self::ROLES : ['agent-admin-owner', 'agent-manager', 'collection-agent'])],
+            'role' => ['sometimes', Rule::in($allowedRoles)],
             'region' => ['sometimes', 'string', 'max:150'], 'date_from' => ['sometimes', 'date_format:Y-m-d'],
             'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'], 'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
@@ -52,7 +61,7 @@ class WorkspaceUserController extends Controller
             ->when($filters['region'] ?? null, fn (Builder $query, string $region) => $query->whereHas('user.region', fn (Builder $regions) => $regions->where('name', $region)))
             ->when($filters['date_from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('joined_at', '>=', $date))
             ->when($filters['date_to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('joined_at', '<=', $date))
-            ->whereHas('roles', fn (Builder $query) => $query->whereIn('slug', $context['superadmin'] ? self::ROLES : ['agent-admin-owner', 'agent-manager', 'collection-agent']))
+            ->whereHas('roles', fn (Builder $query) => $query->whereIn('slug', $allowedRoles))
             ->orderByDesc('id')->paginate($filters['per_page'] ?? 15)->withQueryString();
 
         $memberships->getCollection()->transform(fn (Membership $membership): array => $this->resource($membership));
@@ -178,7 +187,11 @@ class WorkspaceUserController extends Controller
 
     private function validateUser(Request $request, array $context, bool $creating, ?int $userId = null): array
     {
-        $roles = $context['superadmin'] ? self::ROLES : ['agent-manager', 'collection-agent'];
+        $roles = $context['superadmin']
+            ? Role::query()->whereNull('organisation_id')
+                ->when($creating, fn (Builder $q) => $q->whereNotIn('slug', self::EXCLUDED_SUPERADMIN_ADD_ROLES), fn (Builder $q) => $q->where('slug', '!=', 'superadmin'))
+                ->pluck('slug')->all()
+            : ['agent-manager', 'collection-agent'];
         $rules = [
             'name' => [$creating ? 'required' : 'sometimes', 'string', 'max:180'],
             'email' => [$creating ? 'required' : 'sometimes', 'email', 'max:255', Rule::unique('users', 'email')->ignore($userId)],
@@ -212,6 +225,11 @@ class WorkspaceUserController extends Controller
             return Agency::query()->whereKey($context['agency_id'])->firstOrFail();
         }
         $agencyName = trim((string) ($values['organization'] ?? ''));
+        if (! in_array($values['role'] ?? '', self::AGENCY_ROLES, true)) {
+            return $agencyName !== ''
+                ? Agency::query()->where('organisation_id', $context['organisation_id'])->where('status', 'active')->where('name', $agencyName)->first()
+                : null;
+        }
         abort_if($agencyName === '', 422, 'organization must identify the agency for this role.');
 
         return Agency::query()->where('organisation_id', $context['organisation_id'])->where('status', 'active')->where('name', $agencyName)->firstOrFail();

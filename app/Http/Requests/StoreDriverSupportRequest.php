@@ -27,9 +27,9 @@ class StoreDriverSupportRequest extends FormRequest
             'type' => ['required', Rule::in(['support', 'incident'])],
             'topic' => [
                 'required',
-                Rule::in($this->input('type') === 'incident'
-                    ? ['breakdown', 'accident', 'theft']
-                    : ['payments', 'lease', 'issue', 'other']),
+                'string',
+                'max:150',
+                Rule::exists('support_categories', 'name')->where('active', true),
             ],
             'message' => ['required', 'string', 'min:5', 'max:400'],
             'incident_at' => ['required_if:type,incident', 'nullable', 'date', 'before_or_equal:now'],
