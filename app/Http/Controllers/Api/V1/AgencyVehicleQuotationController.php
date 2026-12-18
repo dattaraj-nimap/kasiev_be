@@ -11,6 +11,7 @@ use App\Models\Vehicle;
 use App\Models\VehicleAgencyAssignment;
 use App\Models\VehicleQuotation;
 use App\Models\VehicleSalesOrder;
+use App\Services\NotificationDispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -141,6 +142,16 @@ class AgencyVehicleQuotationController extends Controller
             return $lockedQuotation;
         });
 
+        $quotation->loadMissing('agency:id,name');
+        NotificationDispatcher::send('quotation_decided', (int) $quotation->organisation_id, [
+            'quotation_number' => $quotation->quotation_number ?: ('QTN-' . $quotation->id),
+            'agency_name' => $quotation->agency?->name ?? 'Agency',
+            'decision' => 'approved',
+            'decision_note' => (string) ($request->validated('decision_note') ?? ''),
+        ], [
+            'agency_id' => $quotation->agency_id,
+        ]);
+
         return response()->json([
             'message' => 'Quotation approved. A sales order was created and the vehicles were transferred to your agency inventory.',
             'data' => new VehicleQuotationResource($quotation->load(['agency:id,name', 'items.agencyAssignments.vehicle', 'salesOrder'])),
@@ -178,6 +189,16 @@ class AgencyVehicleQuotationController extends Controller
 
             return $lockedQuotation;
         });
+
+        $quotation->loadMissing('agency:id,name');
+        NotificationDispatcher::send('quotation_decided', (int) $quotation->organisation_id, [
+            'quotation_number' => $quotation->quotation_number ?: ('QTN-' . $quotation->id),
+            'agency_name' => $quotation->agency?->name ?? 'Agency',
+            'decision' => 'rejected',
+            'decision_note' => $decisionNote,
+        ], [
+            'agency_id' => $quotation->agency_id,
+        ]);
 
         return response()->json([
             'message' => 'Quotation rejected and reserved vehicles released to inventory.',
