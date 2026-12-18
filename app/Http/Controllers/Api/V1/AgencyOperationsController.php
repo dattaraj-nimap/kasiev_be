@@ -20,6 +20,7 @@ use App\Models\Region;
 use App\Models\SupportRequest;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Services\NotificationDispatcher;
 use App\Services\PesapalClient;
 use App\Support\SimplePdfDocument;
 use Carbon\CarbonImmutable;
@@ -762,6 +763,19 @@ class AgencyOperationsController extends Controller
             Storage::disk('local')->delete($record->attachment_path);
         }
 
+        if (! empty($values['assignee']) && $values['assignee'] !== $record->assignee) {
+            $assigneeUser = User::query()->where('name', $values['assignee'])->where('status', 'active')->first();
+            if ($assigneeUser) {
+                NotificationDispatcher::send('support_assigned', (int) $context['organisation_id'], [
+                    'assignee_name' => $assigneeUser->name,
+                    'ticket_code' => $record->code ?: ('SUP-' . $id),
+                    'ticket_name' => $values['name'],
+                ], [
+                    'users' => [$assigneeUser],
+                ]);
+            }
+        }
+
         return $this->supportResource((array) DB::table('support_tickets')->find($id));
     }
 
@@ -966,6 +980,31 @@ class AgencyOperationsController extends Controller
                 $update['resolved_date'] = $record->resolved_date ?: today()->toDateString();
             }
             DB::table('support_tickets')->where('id', $id)->update($update);
+
+            if ($next === 'assigned' && ! empty($record->assignee)) {
+                $assigneeUser = User::query()->where('name', $record->assignee)->where('status', 'active')->first();
+                if ($assigneeUser) {
+                    NotificationDispatcher::send('support_assigned', (int) $context['organisation_id'], [
+                        'assignee_name' => $assigneeUser->name,
+                        'ticket_code' => $record->code ?: ('SUP-' . $id),
+                        'ticket_name' => $record->name,
+                    ], [
+                        'users' => [$assigneeUser],
+                    ]);
+                }
+            } elseif ($next === 'complete') {
+                $requester = $record->created_by_user_id ? User::query()->find($record->created_by_user_id) : null;
+                $assigneeUser = ! empty($record->assignee) ? User::query()->where('name', $record->assignee)->where('status', 'active')->first() : null;
+                $users = array_values(array_filter([$requester, $assigneeUser]));
+                NotificationDispatcher::send('support_closed', (int) $context['organisation_id'], [
+                    'ticket_code' => $record->code ?: ('SUP-' . $id),
+                    'ticket_name' => $record->name,
+                    'status' => 'resolved',
+                    'resolution_note' => $values['note'] ?? '',
+                ], [
+                    'users' => $users,
+                ]);
+            }
 
             return response()->json(['message' => 'Support ticket status updated.', 'data' => $this->supportResource((array) DB::table('support_tickets')->find($id))]);
         }
