@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditEvent;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\WorkspaceModule;
 use Database\Seeders\RolesAndPermissionsSeeder;
+use Database\Seeders\WorkspaceModuleSeeder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +18,8 @@ class AccessControlController extends Controller
     public function index(): JsonResponse
     {
         $this->ensureDefaultsSeeded();
+
+        $modules = WorkspaceModule::query()->where('is_active', true)->orderBy('menu_sort_order')->orderBy('sort_order')->get();
 
         $roles = Role::query()
             ->whereNull('organisation_id')
@@ -27,7 +31,14 @@ class AccessControlController extends Controller
 
         return response()->json([
             'data' => [
-                'modules' => RolesAndPermissionsSeeder::MODULES,
+                'modules' => $modules->map(fn (WorkspaceModule $module): array => [
+                    'key' => $module->key,
+                    'label' => $module->label,
+                    'menu' => $module->menu,
+                    'supports_write' => $module->supports_write,
+                    'supports_approve' => $module->supports_approve,
+                    'supports_export' => $module->supports_export,
+                ])->values(),
                 'roles' => $roles,
             ],
         ]);
@@ -43,7 +54,8 @@ class AccessControlController extends Controller
 
         abort_if($roleModel->slug === 'superadmin', 422, 'Superadmin permissions cannot be modified.');
 
-        $moduleKeys = array_column(RolesAndPermissionsSeeder::MODULES, 'key');
+        $modules = WorkspaceModule::query()->where('is_active', true)->get()->keyBy('key');
+        $moduleKeys = $modules->keys()->all();
         $rules = ['permissions' => ['required', 'array']];
         foreach ($moduleKeys as $key) {
             $rules["permissions.{$key}"] = ['sometimes', 'array'];
@@ -56,18 +68,18 @@ class AccessControlController extends Controller
 
         $beforeMatrix = $this->buildMatrix($roleModel->load('permissions:id,code'));
 
-        DB::transaction(function () use ($roleModel, $validated, $moduleKeys): void {
+        DB::transaction(function () use ($roleModel, $validated, $modules): void {
             $existingNonModuleIds = $roleModel->permissions()
                 ->where('code', 'not like', '%.%')
                 ->pluck('permissions.id')
                 ->all();
 
             $targetCodes = [];
-            foreach ($moduleKeys as $key) {
+            foreach ($modules as $key => $module) {
                 $row = $validated['permissions'][$key] ?? [];
-                $write = $key !== 'audit' && (bool) ($row['write'] ?? false);
-                $approve = $key !== 'audit' && (bool) ($row['approve'] ?? false);
-                $export = (bool) ($row['export'] ?? false);
+                $write = $module->supports_write && (bool) ($row['write'] ?? false);
+                $approve = $module->supports_approve && (bool) ($row['approve'] ?? false);
+                $export = $module->supports_export && (bool) ($row['export'] ?? false);
                 $read = (bool) ($row['read'] ?? false) || $write || $approve || $export;
 
                 if (! $read) {
@@ -122,8 +134,12 @@ class AccessControlController extends Controller
 
     private function ensureDefaultsSeeded(): void
     {
-        if (! Permission::query()->where('code', 'agents.read')->exists()) {
+        $seedRoles = ! Role::query()->whereNull('organisation_id')->where('slug', 'superadmin')->exists();
+        if ($seedRoles) {
             app(RolesAndPermissionsSeeder::class)->run();
+        }
+        if ($seedRoles || ! WorkspaceModule::query()->exists()) {
+            app(WorkspaceModuleSeeder::class)->run();
         }
     }
 
@@ -169,19 +185,17 @@ class AccessControlController extends Controller
         $isSuperadmin = $role->slug === 'superadmin';
         $matrix = [];
 
-        foreach (RolesAndPermissionsSeeder::MODULES as $module) {
-            $key = $module['key'];
-            $isAudit = $key === 'audit';
+        foreach (WorkspaceModule::query()->orderBy('menu_sort_order')->orderBy('sort_order')->get() as $module) {
+            $key = $module->key;
             $matrix[$key] = [
                 'read' => $isSuperadmin || $codes->has("{$key}.read"),
-                'write' => ! $isAudit && ($isSuperadmin || $codes->has("{$key}.write")),
-                'approve' => ! $isAudit && ($isSuperadmin || $codes->has("{$key}.approve")),
-                'export' => $isSuperadmin || $codes->has("{$key}.export"),
+                'write' => $module->supports_write && ($isSuperadmin || $codes->has("{$key}.write")),
+                'approve' => $module->supports_approve && ($isSuperadmin || $codes->has("{$key}.approve")),
+                'export' => $module->supports_export && ($isSuperadmin || $codes->has("{$key}.export")),
             ];
         }
 
         return $matrix;
-        
+
     }
 }
-

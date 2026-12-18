@@ -22,6 +22,8 @@ use App\Http\Controllers\Api\V1\AgentApplicationController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\DriverApplicationController;
 use App\Http\Controllers\Api\V1\DriverPortalController;
+use App\Http\Controllers\Api\V1\LanguageController;
+use App\Http\Controllers\Api\V1\ModuleController;
 use App\Http\Controllers\Api\V1\OrganisationController;
 use App\Http\Controllers\Api\V1\PesapalPaymentController;
 use App\Http\Controllers\Api\V1\RegionController;
@@ -33,9 +35,12 @@ use Illuminate\Support\Facades\Route;
 Route::get('pesapal/ipn/api/v1/pesapal/callback', [PesapalPaymentController::class, 'callback']);
 
 Route::prefix('v1')->group(function (): void {
+    Route::get('languages', [LanguageController::class, 'publicLanguages']);
+    Route::get('translations', [LanguageController::class, 'publicTranslations']);
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:6,1');
     Route::post('driver/auth/login', [AuthController::class, 'driverLogin'])->middleware('throttle:6,1');
     Route::get('regions', [RegionController::class, 'index']);
+    Route::get('public/workspace/modules', [ModuleController::class, 'workspaceIndex']);
     Route::get('districts', [RegionController::class, 'districts']);
     Route::post('agent-applications', [AgentApplicationController::class, 'store'])
         ->middleware('throttle:6,1')
@@ -54,6 +59,8 @@ Route::prefix('v1')->group(function (): void {
         ->name('api.v1.pesapal.ipn');
 
     Route::middleware('auth:sanctum')->group(function (): void {
+        Route::get('workspace/modules', [ModuleController::class, 'workspaceIndex']);
+        Route::put('auth/language', [LanguageController::class, 'updatePreference']);
         Route::get('auth/me', [AuthController::class, 'me']);
         Route::post('auth/logout', [AuthController::class, 'logout']);
         Route::get('organisation', [OrganisationController::class, 'show']);
@@ -80,6 +87,16 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_organisations');
         Route::patch('admin/access-control/roles/{role}/permissions', [AccessControlController::class, 'update'])
             ->middleware('permission:manage_organisations');
+        Route::get('admin/modules', [ModuleController::class, 'index'])->middleware('permission:manage_organisations');
+        Route::post('admin/modules', [ModuleController::class, 'store'])->middleware('permission:manage_organisations');
+        Route::patch('admin/modules/{module}', [ModuleController::class, 'update'])->middleware('permission:manage_organisations');
+        Route::get('admin/languages', [LanguageController::class, 'adminIndex'])->middleware('permission:manage_organisations');
+        Route::post('admin/languages', [LanguageController::class, 'storeLanguage'])->middleware('permission:manage_organisations');
+        Route::patch('admin/languages/{language}', [LanguageController::class, 'updateLanguage'])->middleware('permission:manage_organisations');
+        Route::put('admin/languages/{language}/default', [LanguageController::class, 'setDefault'])->middleware('permission:manage_organisations');
+        Route::get('admin/translations', [LanguageController::class, 'translations'])->middleware('permission:manage_organisations');
+        Route::post('admin/translations/scan', [LanguageController::class, 'scan'])->middleware('permission:manage_organisations');
+        Route::patch('admin/translations/{translationKey}', [LanguageController::class, 'saveTranslations'])->middleware('permission:manage_organisations');
         Route::get('admin/notification-settings', [AdminNotificationSettingController::class, 'index'])
             ->middleware('permission:manage_organisations');
         Route::put('admin/notification-settings', [AdminNotificationSettingController::class, 'updateBulk'])
