@@ -8,6 +8,7 @@ use App\Http\Resources\InvoiceResource;
 use App\Models\Invoice;
 use App\Models\Organisation;
 use App\Models\VehicleSalesOrder;
+use App\Support\CommercialPdfDocument;
 use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -85,24 +86,54 @@ class AdminInvoiceController extends Controller
 
     public function pdf(Invoice $invoice): Response
     {
-        abort_unless($invoice->organisation_id === Organisation::query()->value('id'), 404);
+        $organisation = Organisation::query()->first();
+        abort_unless($invoice->organisation_id === $organisation?->getKey(), 404);
         $invoice->load(['salesOrder.agency:id,name,region_id', 'salesOrder.agency.region:id,name', 'salesOrder.quotation:id,quote_number', 'items']);
-        $lines = [
+
+        $items = $invoice->items->map(fn ($item): array => [
+            'name' => (string) ($item->name ?: $item->model),
+            'model' => (string) $item->model,
+            'quantity' => (int) $item->quantity,
+            'unit_price' => (float) $item->unit_price,
+            'line_total' => (float) $item->unit_price * (int) $item->quantity,
+        ])->values()->all();
+
+        $fallback = [
             'Invoice', 'Invoice number: '.$invoice->invoice_number, 'Name: '.$invoice->name,
             'Sales order: '.$invoice->salesOrder->order_number,
-            'Quotation: '.($invoice->salesOrder->quotation?->quote_number ?? ''),
             'Agent: '.($invoice->salesOrder->agency?->name ?? ''), 'Status: '.$invoice->status,
-            'Method: '.$invoice->method, 'Invoice date: '.$invoice->invoice_date?->toDateString(),
-            'Due date: '.$invoice->due_date?->toDateString(), '', 'Items:',
+            'Total: TZS '.$invoice->total_amount,
         ];
-        foreach ($invoice->items as $item) {
-            $lines[] = $item->name.' | '.$item->model.' | Qty '.$item->quantity.' | TZS '.$item->unit_price;
-        }
-        array_push($lines, '', 'Subtotal: TZS '.$invoice->subtotal, 'Discount: TZS '.$invoice->discount_amount,
-            'Tax rate: '.$invoice->tax_rate.'%', 'Tax: TZS '.$invoice->tax_amount, 'Total: TZS '.$invoice->total_amount,
-            'Terms: '.implode(', ', $invoice->terms ?? []), 'Notes: '.($invoice->notes ?? ''));
 
-        return SimplePdfDocument::download('invoice-'.$invoice->getKey().'.pdf', $lines);
+        return CommercialPdfDocument::download([
+            'filename' => 'invoice-'.$invoice->getKey().'.pdf',
+            'doc_title' => 'INVOICE',
+            'doc_number' => (string) $invoice->invoice_number,
+            'status' => (string) $invoice->status,
+            'org_name' => $organisation->name ?? 'ENERSCI Ltd',
+            'org_sub' => 'Tanzania · ' . ($organisation->currency ?: 'TZS'),
+            'meta_left' => [
+                ['Bill To', (string) ($invoice->salesOrder->agency?->name ?? '-')],
+                ['Region', (string) ($invoice->salesOrder->agency?->region?->name ?? '-')],
+                ['Sales Order', (string) ($invoice->salesOrder?->order_number ?? '-')],
+                ['Quotation', (string) ($invoice->salesOrder?->quotation?->quote_number ?? '-')],
+            ],
+            'meta_right' => [
+                ['Invoice', (string) $invoice->invoice_number],
+                ['Title', (string) ($invoice->name ?? '-')],
+                ['Invoice Date', CommercialPdfDocument::formatDate($invoice->invoice_date)],
+                ['Due Date', CommercialPdfDocument::formatDate($invoice->due_date)],
+            ],
+            'items' => $items,
+            'subtotal' => (float) $invoice->subtotal,
+            'discount_amount' => (float) $invoice->discount_amount,
+            'tax_rate' => (float) $invoice->tax_rate,
+            'tax_amount' => (float) $invoice->tax_amount,
+            'total_amount' => (float) $invoice->total_amount,
+            'notes' => $invoice->notes,
+            'terms' => is_array($invoice->terms) ? $invoice->terms : [],
+            'fallback_lines' => $fallback,
+        ]);
     }
 
     private function save(StoreInvoiceRequest $request, ?Invoice $invoice): JsonResponse

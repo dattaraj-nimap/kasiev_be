@@ -8,6 +8,7 @@ use App\Http\Resources\VehicleSalesOrderResource;
 use App\Models\Organisation;
 use App\Models\VehicleQuotation;
 use App\Models\VehicleSalesOrder;
+use App\Support\CommercialPdfDocument;
 use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -82,22 +83,56 @@ class AdminVehicleSalesOrderController extends Controller
 
     public function pdf(VehicleSalesOrder $salesOrder): Response
     {
-        abort_unless($salesOrder->organisation_id === Organisation::query()->value('id'), 404);
-        $salesOrder->load(['agency:id,name,region_id', 'agency.region:id,name', 'items']);
-        $lines = [
+        $organisation = Organisation::query()->first();
+        abort_unless($salesOrder->organisation_id === $organisation?->getKey(), 404);
+        $salesOrder->load(['agency:id,name,region_id', 'agency.region:id,name', 'quotation:id,quote_number', 'items']);
+
+        $items = $salesOrder->items->map(fn ($item): array => [
+            'name' => (string) ($item->name ?: $item->model),
+            'model' => (string) $item->model,
+            'quantity' => (int) $item->quantity,
+            'unit_price' => (float) $item->unit_price,
+            'line_total' => (float) $item->unit_price * (int) $item->quantity,
+        ])->values()->all();
+
+        $subtotal = collect($items)->sum('line_total');
+
+        $fallback = [
             'Vehicle sales order', 'Order: '.$salesOrder->order_number, 'Name: '.($salesOrder->name ?? ''),
             'Agent: '.($salesOrder->agency?->name ?? ''), 'Contract: '.($salesOrder->contract_reference ?? ''),
             'Order date: '.$salesOrder->order_date?->toDateString(), 'Delivery date: '.$salesOrder->delivery_date?->toDateString(),
-            'Status: '.$salesOrder->status, '', 'Items:',
+            'Status: '.$salesOrder->status, '', 'Total: TZS '.$salesOrder->total_amount,
         ];
-        foreach ($salesOrder->items as $item) {
-            $lines[] = $item->name.' | '.$item->model.' | Qty '.$item->quantity.' | TZS '.$item->unit_price;
-        }
-        array_push($lines, '', 'Discount: TZS '.$salesOrder->discount_amount, 'Tax rate: '.$salesOrder->tax_rate.'%',
-            'Tax: TZS '.$salesOrder->tax_amount, 'Total: TZS '.$salesOrder->total_amount,
-            'Terms: '.implode(', ', $salesOrder->terms ?? []), 'Notes: '.($salesOrder->notes ?? ''));
 
-        return SimplePdfDocument::download('sales-order-'.$salesOrder->getKey().'.pdf', $lines);
+        return CommercialPdfDocument::download([
+            'filename' => 'sales-order-'.$salesOrder->getKey().'.pdf',
+            'doc_title' => 'SALES ORDER',
+            'doc_number' => (string) $salesOrder->order_number,
+            'status' => (string) $salesOrder->status,
+            'org_name' => $organisation->name ?? 'ENERSCI Ltd',
+            'org_sub' => 'Tanzania · ' . ($organisation->currency ?: 'TZS'),
+            'meta_left' => [
+                ['To', (string) ($salesOrder->agency?->name ?? '-')],
+                ['Region', (string) ($salesOrder->agency?->region?->name ?? '-')],
+                ['Quotation Ref', (string) ($salesOrder->quotation?->quote_number ?? '-')],
+                ['Contract Ref', (string) ($salesOrder->contract_reference ?? '-')],
+            ],
+            'meta_right' => [
+                ['Sales Order ', (string) $salesOrder->order_number],
+                ['Title', (string) ($salesOrder->name ?? '-')],
+                ['Order Date', CommercialPdfDocument::formatDate($salesOrder->order_date)],
+                ['Delivery Date', CommercialPdfDocument::formatDate($salesOrder->delivery_date)],
+            ],
+            'items' => $items,
+            'subtotal' => (float) $subtotal,
+            'discount_amount' => (float) $salesOrder->discount_amount,
+            'tax_rate' => (float) $salesOrder->tax_rate,
+            'tax_amount' => (float) $salesOrder->tax_amount,
+            'total_amount' => (float) $salesOrder->total_amount,
+            'notes' => $salesOrder->notes,
+            'terms' => is_array($salesOrder->terms) ? $salesOrder->terms : [],
+            'fallback_lines' => $fallback,
+        ]);
     }
 
     private function save(StoreVehicleSalesOrderRequest $request, ?VehicleSalesOrder $salesOrder): JsonResponse

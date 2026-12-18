@@ -9,6 +9,7 @@ use App\Models\Agency;
 use App\Models\Organisation;
 use App\Models\Vehicle;
 use App\Models\VehicleQuotation;
+use App\Support\CommercialPdfDocument;
 use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -208,22 +209,55 @@ class AdminVehicleQuotationController extends Controller
 
     public function pdf(VehicleQuotation $quotation): Response
     {
-        abort_unless($quotation->organisation_id === $this->organisation()->getKey(), 404);
+        $organisation = $this->organisation();
+        abort_unless($quotation->organisation_id === $organisation->getKey(), 404);
         $quotation->load(['agency:id,name,region_id', 'agency.region:id,name', 'items']);
-        $lines = [
+
+        $items = $quotation->items->map(fn ($item): array => [
+            'name' => (string) ($item->name ?: $item->model),
+            'model' => (string) $item->model,
+            'quantity' => (int) $item->quantity,
+            'unit_price' => (float) $item->unit_price,
+            'line_total' => (float) $item->unit_price * (int) $item->quantity,
+        ])->values()->all();
+
+        $fallback = [
             'Vehicle quotation', 'Quotation: '.$quotation->quote_number, 'Name: '.($quotation->name ?? ''),
             'Agent: '.($quotation->agency?->name ?? ''), 'Contract: '.$quotation->contract_reference,
             'Start: '.$quotation->contract_start_date?->toDateString(), 'End: '.$quotation->contract_end_date?->toDateString(),
-            'Valid until: '.$quotation->valid_until?->toDateString(), 'Status: '.$quotation->status, '', 'Items:',
+            'Valid until: '.$quotation->valid_until?->toDateString(), 'Status: '.$quotation->status, '',
+            'Total: TZS '.$quotation->total_amount,
         ];
-        foreach ($quotation->items as $item) {
-            $lines[] = ($item->name ?: $item->model).' | '.$item->model.' | Qty '.$item->quantity.' | TZS '.$item->unit_price;
-        }
-        array_push($lines, '', 'Subtotal: TZS '.$quotation->subtotal, 'Discount: TZS '.$quotation->discount_amount,
-            'Tax rate: '.$quotation->tax_rate.'%', 'Tax: TZS '.$quotation->tax_amount, 'Total: TZS '.$quotation->total_amount,
-            'Terms: '.implode(', ', $quotation->terms ?? []), 'Notes: '.($quotation->notes ?? ''));
 
-        return SimplePdfDocument::download('quotation-'.$quotation->getKey().'.pdf', $lines);
+        return CommercialPdfDocument::download([
+            'filename' => 'quotation-'.$quotation->getKey().'.pdf',
+            'doc_title' => 'QUOTATION',
+            'doc_number' => (string) $quotation->quote_number,
+            'status' => (string) $quotation->status,
+            'org_name' => $organisation->name ?? 'ENERSCI Ltd',
+            'org_sub' => ($organisation->timezone ? 'Tanzania · ' : '') . ($organisation->currency ?: 'TZS'),
+            'meta_left' => [
+                ['To', (string) ($quotation->agency?->name ?? '-')],
+                ['Region', (string) ($quotation->agency?->region?->name ?? '-')],
+                ['Contract Ref', (string) ($quotation->contract_reference ?? '-')],
+                ['Contract Term', CommercialPdfDocument::formatDate($quotation->contract_start_date) . ' to ' . CommercialPdfDocument::formatDate($quotation->contract_end_date)],
+            ],
+            'meta_right' => [
+                ['Quotation', (string) $quotation->quote_number],
+                ['Title', (string) ($quotation->name ?? '-')],
+                ['Date', CommercialPdfDocument::formatDate($quotation->created_at)],
+                ['Valid Until', CommercialPdfDocument::formatDate($quotation->valid_until)],
+            ],
+            'items' => $items,
+            'subtotal' => (float) $quotation->subtotal,
+            'discount_amount' => (float) $quotation->discount_amount,
+            'tax_rate' => (float) $quotation->tax_rate,
+            'tax_amount' => (float) $quotation->tax_amount,
+            'total_amount' => (float) $quotation->total_amount,
+            'notes' => $quotation->notes,
+            'terms' => is_array($quotation->terms) ? $quotation->terms : [],
+            'fallback_lines' => $fallback,
+        ]);
     }
 
     public function show(VehicleQuotation $quotation): VehicleQuotationResource
