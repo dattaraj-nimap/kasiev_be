@@ -33,6 +33,7 @@ class WorkspaceModuleSeeder extends Seeder
         ['key' => 'audit', 'label' => 'Audit trail', 'menu' => 'Administration', 'menu_sort_order' => 50, 'sort_order' => 40, 'href' => 'modules/audit/list.php', 'icon' => '≡', 'supports_write' => false, 'supports_approve' => false],
         ['key' => 'access-control', 'label' => 'Access controls', 'menu' => 'Administration', 'menu_sort_order' => 50, 'sort_order' => 50, 'href' => 'modules/access-control/list.php', 'icon' => '⚙', 'required_permission' => 'manage_organisations'],
         ['key' => 'languages', 'label' => 'Languages & translations', 'menu' => 'Administration', 'menu_sort_order' => 50, 'sort_order' => 60, 'href' => 'modules/languages/list.php', 'icon' => '文', 'required_permission' => 'manage_organisations'],
+        ['key' => 'notification-settings', 'label' => 'Notification templates', 'menu' => 'Administration', 'menu_sort_order' => 50, 'sort_order' => 70, 'href' => 'modules/notifications/settings.php', 'icon' => '✉', 'required_permission' => 'manage_organisations'],
     ];
 
     public function run(): void
