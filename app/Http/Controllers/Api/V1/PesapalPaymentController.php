@@ -63,7 +63,9 @@ class PesapalPaymentController extends Controller
 
         if ($pendingPayment) {
             abort_if($pendingPayment->status === 'received', 409, 'A confirmed payment for this lease is awaiting agency review.');
-            if ($pendingPayment->payment_method !== 'pesapal' || (int) $pendingPayment->installment_id !== (int) $values['installment_id']) {
+            if ($pendingPayment->payment_method !== 'pesapal'
+                || (int) $pendingPayment->installment_id !== (int) $values['installment_id']
+                || number_format((float) $pendingPayment->amount, 2, '.', '') !== number_format((float) $values['amount'], 2, '.', '')) {
                 abort(409, 'Another payment is already awaiting confirmation for this lease.');
             }
 
@@ -82,7 +84,20 @@ class PesapalPaymentController extends Controller
             $installment = $dueInstallments->first(fn (Installment $dueInstallment): bool => (int) $dueInstallment->getKey() === (int) $values['installment_id']);
             abort_unless($installment && (int) $dueInstallments->first()->getKey() === (int) $installment->getKey(), 409, 'Pay the first due installment before paying a later installment.');
             $amount = number_format((float) $values['amount'], 2, '.', '');
-            abort_unless($amount === number_format((float) $installment->amount, 2, '.', ''), 422, 'The amount must match the selected installment.');
+            $availableDue = $dueInstallments->sum(fn (Installment $dueInstallment): float => max(0, (float) $dueInstallment->amount - (float) $dueInstallment->paid_amount));
+            abort_unless((float) $amount <= $availableDue, 422, 'The amount cannot be more than the overdue and today installment balance.');
+
+            $remainingToAllocate = (float) $amount;
+            $coveredCount = 0;
+            $dueThrough = $installment->due_date->toDateString();
+            foreach ($dueInstallments as $dueInstallment) {
+                $outstanding = max(0, (float) $dueInstallment->amount - (float) $dueInstallment->paid_amount);
+                if ($outstanding <= 0) continue;
+                $remainingToAllocate -= min($remainingToAllocate, $outstanding);
+                $coveredCount++;
+                $dueThrough = $dueInstallment->due_date->toDateString();
+                if ($remainingToAllocate <= 0) break;
+            }
 
             return Payment::query()->create([
                 'organisation_id' => $driver->organisation_id,
@@ -92,8 +107,8 @@ class PesapalPaymentController extends Controller
                 'installment_id' => $installment->getKey(),
                 'submitted_by_user_id' => $user->getAuthIdentifier(),
                 'amount' => $amount,
-                'installments_covered' => 1,
-                'due_through' => $installment->due_date->toDateString(),
+                'installments_covered' => $coveredCount,
+                'due_through' => $dueThrough,
                 'payment_method' => 'pesapal',
                 'source' => 'driver_app',
                 'status' => 'pending',
