@@ -199,6 +199,13 @@ class AdminInvoiceController extends Controller
             return $saved;
         });
 
+        if ($salesOrder->status === 'confirmed') {
+            $salesOrder->update([
+                'status' => 'completed',
+                'completed_at' => $salesOrder->completed_at ?? now(),
+            ]);
+        }
+
         return response()->json([
             'message' => $invoice ? 'Invoice updated.' : 'Invoice created.',
             'data' => new InvoiceResource($savedInvoice->load(['salesOrder.agency:id,name,region_id', 'salesOrder.agency.region:id,name', 'salesOrder.quotation:id,quote_number', 'items'])),

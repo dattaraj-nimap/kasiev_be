@@ -293,6 +293,10 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_agencies');
         Route::patch('admin/vehicle-sales-orders/{salesOrder}', [AdminVehicleSalesOrderController::class, 'update'])
             ->middleware('permission:manage_agencies');
+        Route::post('admin/vehicle-sales-orders/{salesOrder}/complete', [AdminVehicleSalesOrderController::class, 'complete'])
+            ->middleware('permission:manage_agencies');
+        Route::post('admin/vehicle-sales-orders/{salesOrder}/cancel', [AdminVehicleSalesOrderController::class, 'cancel'])
+            ->middleware('permission:manage_agencies');
         Route::get('admin/vehicle-sales-orders/{salesOrder}/attachment', [AdminVehicleSalesOrderController::class, 'attachment'])
             ->middleware('permission:manage_agencies')
             ->name('api.v1.admin.vehicle-sales-orders.attachment');
