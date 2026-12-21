@@ -27,6 +27,7 @@ class PaymentResource extends JsonResource
             'currency' => $payment->currency,
             'payment_date' => $payment->payment_date?->toDateString(),
             'settled_date' => $payment->settled_date?->toDateString(),
+            'received_date' => ($payment->settled_date ?? $payment->payment_date ?? $payment->reviewed_at ?? $payment->driver_submitted_at ?? $payment->submitted_at)?->toDateString(),
             'method' => $payment->method,
             'channel' => $payment->channel,
             'notes' => $payment->notes,
