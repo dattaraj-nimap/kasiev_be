@@ -30,7 +30,12 @@ class StoreInvoiceRequest extends FormRequest
             'items' => ['required', 'array', 'min:1', 'max:100'],
             'items.*.name' => ['required', 'string', 'max:180'],
             'items.*.model' => ['required', 'string', 'max:120'],
-            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000'],
+            'items.*.category' => ['nullable', 'string', 'max:120'],
+            'items.*.vin' => ['nullable', 'string', 'max:80'],
+            'items.*.registration_number' => ['nullable', 'string', 'max:40'],
+            'items.*.color' => ['nullable', 'string', 'max:50'],
+            'items.*.battery_serial' => ['nullable', 'string', 'max:150'],
+            'items.*.quantity' => ['sometimes', 'integer', 'min:1', 'max:1000'],
             'items.*.unit_price' => ['required', 'numeric', 'gt:0', 'max:999999999999.99'],
             'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
         ];

@@ -30,6 +30,8 @@ class AdminVehicleController extends Controller
             'region_id' => ['sometimes', 'integer', 'exists:regions,id'],
             'region' => ['sometimes', 'string', 'max:120'],
             'model' => ['sometimes', 'string', 'max:120'],
+            'category_id' => ['sometimes', 'integer', 'exists:vehicle_categories,id'],
+            'category' => ['sometimes', 'string', 'max:120'],
             'date_from' => ['sometimes', 'date_format:Y-m-d'],
             'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'agency_id' => ['sometimes', 'integer'],
@@ -55,6 +57,8 @@ class AdminVehicleController extends Controller
             ->when($filters['region_id'] ?? null, fn (Builder $query, int $regionId) => $query->where('region_id', $regionId))
             ->when($filters['region'] ?? null, fn (Builder $query, string $region) => $query->whereHas('region', fn (Builder $regionQuery) => $regionQuery->where('name', $region)))
             ->when($filters['model'] ?? null, fn (Builder $query, string $model) => $query->where('model', $model))
+            ->when($filters['category_id'] ?? null, fn (Builder $query, int $categoryId) => $query->where('category_id', $categoryId))
+            ->when($filters['category'] ?? null, fn (Builder $query, string $category) => $query->where('category', $category))
             ->when($filters['date_from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '>=', $date))
             ->when($filters['date_to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '<=', $date))
             ->when($filters['search'] ?? null, function (Builder $query, string $search): void {
@@ -153,7 +157,7 @@ class AdminVehicleController extends Controller
 
         return SimplePdfDocument::download('vehicle-'.$vehicle->getKey().'.pdf', [
             'Vehicle inventory record', 'ID: '.$vehicle->getKey(), 'Name: '.($vehicle->name ?? ''),
-            'Model: '.$vehicle->model, 'Manufacturer: '.($vehicle->manufacturer ?? ''), 'Year: '.($vehicle->year ?? ''),
+            'Model: '.$vehicle->model, 'Manufacturer: '.($vehicle->manufacturer ?? ''), 'Category: '.($vehicle->category ?? ''), 'Year: '.($vehicle->year ?? ''),
             'VIN: '.($vehicle->vin ?? ''), 'Plate: '.($vehicle->registration_number ?? ''),
             'Registration stage: '.($vehicle->registration_state ?? ''), 'Certificate: '.($vehicle->registration_document_reference ?? ''),
             'Use: '.($vehicle->vehicle_use ?? ''), 'Motor kW: '.($vehicle->motor_kw ?? ''),
@@ -289,6 +293,14 @@ class AdminVehicleController extends Controller
             }
         } elseif (array_key_exists('model_id', $values) && $values['model_id'] === null) {
             $values['manufacturer_id'] = null;
+        }
+
+        if (isset($values['category_id'])) {
+            $cat = DB::table('vehicle_categories')->where('active', true)->find($values['category_id']);
+            abort_unless($cat, 422, 'The selected vehicle category is invalid or inactive.');
+            $values['category'] = $cat->name;
+        } elseif (array_key_exists('category_id', $values) && $values['category_id'] === null) {
+            $values['category'] = null;
         }
 
         return $values;

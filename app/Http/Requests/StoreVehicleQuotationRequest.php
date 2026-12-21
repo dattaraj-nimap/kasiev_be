@@ -42,7 +42,8 @@ class StoreVehicleQuotationRequest extends FormRequest
             'items.*.name' => ['required', 'string', 'max:180'],
             'items.*.manufacturer' => ['nullable', 'string', 'max:120'],
             'items.*.model' => ['required', 'string', 'max:120'],
-            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000'],
+            'items.*.vin' => ['nullable', 'string', 'max:80'],
+            'items.*.quantity' => ['sometimes', 'integer', 'min:1', 'max:1000'],
             'items.*.unit_price' => ['required', 'numeric', 'gt:0', 'max:999999999999.99'],
         ];
     }

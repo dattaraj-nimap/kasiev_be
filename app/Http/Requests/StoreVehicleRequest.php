@@ -25,7 +25,9 @@ class StoreVehicleRequest extends FormRequest
             'manufacturer_id' => ['nullable', 'integer', Rule::exists('vehicle_manufacturers', 'id')->where('active', true)],
             'model_id' => ['nullable', 'integer', Rule::exists('vehicle_models', 'id')->where('active', true)],
             'model' => ['required_without:model_id', 'nullable', 'string', 'max:120'],
-            'vin' => ['required', 'string', 'max:80'],
+            'category_id' => ['nullable', 'integer', Rule::exists('vehicle_categories', 'id')->where('active', true)],
+            'category' => ['nullable', 'string', 'max:120'],
+            'vin' => ['required', 'string', 'max:80', Rule::unique('vehicles', 'vin')],
             'color' => ['nullable', 'string', 'max:50'],
             'year' => ['nullable', 'integer', 'min:2000', 'max:2035'],
             'registration_state' => ['nullable', 'in:Unregistered stock,Registration pending,Registered'],
@@ -45,6 +47,14 @@ class StoreVehicleRequest extends FormRequest
             'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
             'gallery' => ['nullable', 'array', 'max:20'],
             'gallery.*' => ['file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'vin.unique' => 'This Chassis / VIN is already registered to another vehicle.',
         ];
     }
 
