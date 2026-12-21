@@ -15,8 +15,8 @@ use App\Models\Organisation;
 use App\Models\Payment;
 use App\Models\SupportRequest;
 use App\Models\User;
-use App\Services\NotificationDispatcher;
 use App\Models\Vehicle;
+use App\Services\NotificationDispatcher;
 use App\Services\PesapalClient;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -24,6 +24,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AgencyDriverOperationsController extends Controller
@@ -237,15 +238,25 @@ class AgencyDriverOperationsController extends Controller
         abort_unless($payment->status === 'pending', 409, 'Only pending payments can be approved.');
         if ($payment->payment_method === 'pesapal') {
             abort_unless($payment->driver_submitted_at && $payment->pesapal_tracking_id, 409, 'The driver must submit the completed Pesapal payment for review first.');
-            $providerStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
-            abort_unless(
-                ($providerStatus['merchant_reference'] ?? null) === $payment->reference
-                    && number_format((float) ($providerStatus['amount'] ?? 0), 2, '.', '') === number_format((float) $payment->amount, 2, '.', '')
-                    && strtoupper((string) ($providerStatus['currency'] ?? '')) === 'TZS'
-                    && strtoupper((string) ($providerStatus['payment_status_description'] ?? '')) === 'COMPLETED',
-                409,
-                'Pesapal has not confirmed this payment as completed.',
-            );
+            $localSimulation = app()->environment('local');
+            if ($localSimulation && ! str_starts_with((string) $payment->pesapal_tracking_id, 'LOCAL-TEST-')) {
+                $payment->update([
+                    'pesapal_tracking_id' => 'LOCAL-TEST-'.Str::upper(Str::random(24)),
+                    'pesapal_status' => 'COMPLETED',
+                    'pesapal_checkout_url' => null,
+                ]);
+            }
+            if (! $localSimulation) {
+                $providerStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
+                abort_unless(
+                    ($providerStatus['merchant_reference'] ?? null) === $payment->reference
+                        && number_format((float) ($providerStatus['amount'] ?? 0), 2, '.', '') === number_format((float) $payment->amount, 2, '.', '')
+                        && strtoupper((string) ($providerStatus['currency'] ?? '')) === 'TZS'
+                        && strtoupper((string) ($providerStatus['payment_status_description'] ?? '')) === 'COMPLETED',
+                    409,
+                    'Pesapal has not confirmed this payment as completed.',
+                );
+            }
         }
 
         $payment = DB::transaction(function () use ($request, $payment): Payment {
@@ -317,7 +328,7 @@ class AgencyDriverOperationsController extends Controller
         $payment->loadMissing('driver.user');
         NotificationDispatcher::send('payment_reviewed', (int) $payment->organisation_id, [
             'driver_name' => $payment->driver?->user?->name ?? 'Driver',
-            'reference' => $payment->reference ?: ('PAY-' . $payment->id),
+            'reference' => $payment->reference ?: ('PAY-'.$payment->id),
             'amount' => number_format((float) $payment->amount, 0),
             'decision' => 'approved',
             'review_note' => 'Confirmed and installment marked paid.',
@@ -350,7 +361,7 @@ class AgencyDriverOperationsController extends Controller
         $payment->loadMissing('driver.user');
         NotificationDispatcher::send('payment_reviewed', (int) $payment->organisation_id, [
             'driver_name' => $payment->driver?->user?->name ?? 'Driver',
-            'reference' => $payment->reference ?: ('PAY-' . $payment->id),
+            'reference' => $payment->reference ?: ('PAY-'.$payment->id),
             'amount' => number_format((float) $payment->amount, 0),
             'decision' => 'rejected',
             'review_note' => $validated['review_note'],
@@ -478,10 +489,10 @@ class AgencyDriverOperationsController extends Controller
 
         $driver->loadMissing('user');
         $vehicleLabel = $lease->vehicle
-            ? trim(($lease->vehicle->registration_number ?: '') . ($lease->vehicle->model ? ' · ' . $lease->vehicle->model : ''))
+            ? trim(($lease->vehicle->registration_number ?: '').($lease->vehicle->model ? ' · '.$lease->vehicle->model : ''))
             : 'Assigned vehicle';
         NotificationDispatcher::send('lease_activated', (int) $lease->organisation_id, [
-            'lease_number' => $lease->lease_number ?: ('LEASE-' . $lease->id),
+            'lease_number' => $lease->lease_number ?: ('LEASE-'.$lease->id),
             'driver_name' => $driver->user?->name ?? 'Driver',
             'vehicle' => $vehicleLabel,
             'amount' => number_format((float) $lease->total_amount, 0),

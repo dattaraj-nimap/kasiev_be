@@ -31,6 +31,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -1115,15 +1116,25 @@ class AgencyOperationsController extends Controller
             if ($values['action'] === 'approve' && $payment->payment_method === 'pesapal') {
                 abort_unless($payment->driver_submitted_at, 409, 'The driver must submit the payment and receipt for review first.');
                 abort_unless($payment->pesapal_tracking_id, 409, 'This Pesapal payment has no gateway tracking ID.');
-                $pesapalStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
-                abort_unless(
-                    ($pesapalStatus['merchant_reference'] ?? null) === $payment->reference
-                        && number_format((float) ($pesapalStatus['amount'] ?? 0), 2, '.', '') === number_format((float) $payment->amount, 2, '.', '')
-                        && strtoupper((string) ($pesapalStatus['currency'] ?? '')) === 'TZS'
-                        && strtoupper((string) ($pesapalStatus['payment_status_description'] ?? '')) === 'COMPLETED',
-                    409,
-                    'Pesapal has not confirmed this payment as completed.',
-                );
+                $localSimulation = app()->environment('local');
+                if ($localSimulation && ! str_starts_with((string) $payment->pesapal_tracking_id, 'LOCAL-TEST-')) {
+                    $payment->update([
+                        'pesapal_tracking_id' => 'LOCAL-TEST-'.Str::upper(Str::random(24)),
+                        'pesapal_status' => 'COMPLETED',
+                        'pesapal_checkout_url' => null,
+                    ]);
+                }
+                if (! $localSimulation) {
+                    $pesapalStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
+                    abort_unless(
+                        ($pesapalStatus['merchant_reference'] ?? null) === $payment->reference
+                            && number_format((float) ($pesapalStatus['amount'] ?? 0), 2, '.', '') === number_format((float) $payment->amount, 2, '.', '')
+                            && strtoupper((string) ($pesapalStatus['currency'] ?? '')) === 'TZS'
+                            && strtoupper((string) ($pesapalStatus['payment_status_description'] ?? '')) === 'COMPLETED',
+                        409,
+                        'Pesapal has not confirmed this payment as completed.',
+                    );
+                }
             }
             if ($values['action'] === 'approve' && $payment->lease_id) {
                 $payment = DB::transaction(function () use ($payment, $request, $values): Payment {

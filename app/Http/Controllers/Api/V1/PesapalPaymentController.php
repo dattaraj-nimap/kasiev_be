@@ -32,8 +32,8 @@ class PesapalPaymentController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
         abort_unless($user->email || $user->phone, 422, 'Add an email address or phone number to your driver profile before paying online.');
-        abort_unless(
-            config('services.pesapal.consumer_key') && config('services.pesapal.consumer_secret'),
+        abort_if(
+            ! app()->environment('local') && (! config('services.pesapal.consumer_key') || ! config('services.pesapal.consumer_secret')),
             503,
             'Pesapal sandbox credentials must be configured.',
         );
@@ -102,6 +102,24 @@ class PesapalPaymentController extends Controller
             ]);
         });
 
+        if (app()->environment('local')) {
+            $payment->update([
+                'pesapal_tracking_id' => 'LOCAL-TEST-'.Str::upper(Str::random(24)),
+                'pesapal_status' => 'COMPLETED',
+            ]);
+
+            return response()->json([
+                'message' => 'Local test payment simulated. Continue to submit it for agency review.',
+                'data' => [
+                    'payment_id' => $payment->getKey(),
+                    'checkout_completed' => true,
+                    'payment_status' => $payment->status,
+                    'gateway_status' => $payment->pesapal_status,
+                    'local_simulation' => true,
+                ],
+            ], 201);
+        }
+
         try {
             $order = $pesapal->submitOrder($payment, $user);
             $payment->update([
@@ -164,6 +182,21 @@ class PesapalPaymentController extends Controller
 
     private function resumePendingCheckout(Payment $payment, PesapalClient $pesapal): ?JsonResponse
     {
+        if ($this->isLocalSimulation($payment)) {
+            $this->markLocalSimulation($payment);
+
+            return response()->json([
+                'message' => 'Local test payment is ready. Continue to submit it for agency review.',
+                'data' => [
+                    'checkout_completed' => true,
+                    'payment_id' => $payment->getKey(),
+                    'payment_status' => $payment->status,
+                    'gateway_status' => $payment->pesapal_status,
+                    'local_simulation' => true,
+                ],
+            ]);
+        }
+
         abort_unless($payment->pesapal_tracking_id && $payment->pesapal_checkout_url, 409, 'This Pesapal checkout cannot be resumed yet. Its status is still being confirmed.');
 
         try {
@@ -200,11 +233,17 @@ class PesapalPaymentController extends Controller
     public function status(Request $request, Payment $payment, PesapalClient $pesapal): JsonResponse
     {
         $this->authorizeDriverPayment($request, $payment);
-        abort_unless($payment->payment_method === 'pesapal' && $payment->pesapal_tracking_id, 404);
+        abort_unless($payment->payment_method === 'pesapal', 404);
 
-        $status = $pesapal->transactionStatus($payment->pesapal_tracking_id);
-        abort_unless($this->syncStatus($payment, $status), 409, 'Pesapal returned payment details that do not match this installment.');
-        $payment->refresh();
+        $localSimulation = $this->isLocalSimulation($payment);
+        if ($localSimulation) {
+            $this->markLocalSimulation($payment);
+        } else {
+            abort_unless($payment->pesapal_tracking_id, 404);
+            $status = $pesapal->transactionStatus($payment->pesapal_tracking_id);
+            abort_unless($this->syncStatus($payment, $status), 409, 'Pesapal returned payment details that do not match this installment.');
+            $payment->refresh();
+        }
 
         return response()->json([
             'message' => 'Pesapal payment status retrieved.',
@@ -216,6 +255,7 @@ class PesapalPaymentController extends Controller
                 'payment_status' => $payment->status,
                 'gateway_status' => $payment->pesapal_status,
                 'reference' => $payment->reference,
+                'local_simulation' => $localSimulation,
             ],
         ]);
     }
@@ -223,15 +263,21 @@ class PesapalPaymentController extends Controller
     public function complete(Request $request, Payment $payment, PesapalClient $pesapal): JsonResponse
     {
         $this->authorizeDriverPayment($request, $payment);
-        abort_unless($payment->payment_method === 'pesapal' && $payment->pesapal_tracking_id, 404);
+        $localSimulation = $this->isLocalSimulation($payment);
+        abort_unless($payment->payment_method === 'pesapal', 404);
         $values = $request->validate([
             'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        $providerStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
-        abort_unless($this->syncStatus($payment, $providerStatus), 409, 'Pesapal returned payment details that do not match this installment.');
-        $payment->refresh();
+        if ($localSimulation) {
+            $this->markLocalSimulation($payment);
+        } else {
+            abort_unless($payment->pesapal_tracking_id, 404);
+            $providerStatus = $pesapal->transactionStatus($payment->pesapal_tracking_id);
+            abort_unless($this->syncStatus($payment, $providerStatus), 409, 'Pesapal returned payment details that do not match this installment.');
+            $payment->refresh();
+        }
         abort_unless($payment->pesapal_status === 'COMPLETED', 409, 'Pesapal has not confirmed this payment yet.');
 
         $attachment = $request->file('attachment');
@@ -269,10 +315,27 @@ class PesapalPaymentController extends Controller
 
         return response()->json([
             'message' => $savedPayment->status === 'pending'
-                ? 'Pesapal payment receipt submitted for agency review.'
-                : 'Pesapal payment record is already confirmed.',
+                ? ($localSimulation ? 'Local test payment submitted for agency review.' : 'Pesapal payment receipt submitted for agency review.')
+                : 'Payment record is already confirmed.',
             'data' => new PaymentResource($savedPayment->load(['lease:id,lease_number', 'driver.user:id,name'])),
         ]);
+    }
+
+    private function isLocalSimulation(Payment $payment): bool
+    {
+        return app()->environment('local')
+            && $payment->payment_method === 'pesapal'
+            && (in_array($payment->status, ['pending', 'received'], true)
+                || str_starts_with((string) $payment->pesapal_tracking_id, 'LOCAL-TEST-'));
+    }
+
+    private function markLocalSimulation(Payment $payment): void
+    {
+        $payment->forceFill([
+            'pesapal_tracking_id' => 'LOCAL-TEST-'.Str::upper(Str::random(24)),
+            'pesapal_status' => 'COMPLETED',
+            'pesapal_checkout_url' => null,
+        ])->save();
     }
 
     private function authorizeDriverPayment(Request $request, Payment $payment): void
