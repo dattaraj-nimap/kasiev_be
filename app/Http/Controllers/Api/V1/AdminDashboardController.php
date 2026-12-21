@@ -161,11 +161,7 @@ class AdminDashboardController extends Controller
                 ->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId)));
         $agentDashboard = $agencyId === null ? null : $this->buildAgentDashboardData($orgId, $agencyId, $now);
         $agentAdminQueue = $agencyId === null ? null : [
-            'payments_awaiting_review' => Payment::query()
-                ->where('organisation_id', $orgId)
-                ->where('agency_id', $agencyId)
-                ->where('status', 'received')
-                ->count(),
+            'payments_awaiting_review' => $agentDashboard['awaiting_review']['count'] ?? 0,
             'overdue_installments' => (clone $dueInstallments)->whereDate('due_date', '<', $today)->count(),
             'unassigned_arrears' => DB::table('arrears_records')
                 ->where('organisation_id', $orgId)
@@ -448,12 +444,19 @@ class AdminDashboardController extends Controller
             ->with('driver.user:id,name')
             ->where('organisation_id', $organisationId)
             ->where('agency_id', $agencyId)
-            ->where('status', 'received');
+            ->whereIn('status', ['pending', 'received'])
+            ->whereNotNull('driver_submitted_at')
+            ->whereDate('due_through', '<=', $today)
+            ->where(function (Builder $query): void {
+                $query->where('payment_method', '!=', 'pesapal')
+                    ->orWhere('pesapal_status', 'COMPLETED');
+            });
         $pendingPayments = Payment::query()
             ->with('driver.user:id,name')
             ->where('organisation_id', $organisationId)
             ->where('agency_id', $agencyId)
-            ->where('status', 'pending');
+            ->where('status', 'pending')
+            ->whereNull('driver_submitted_at');
         $paymentRows = fn (Builder $query, string $dateField, string $sort): array => $query
             ->orderBy($dateField, $sort)
             ->limit(5)
@@ -464,6 +467,8 @@ class AdminDashboardController extends Controller
                 'amount' => number_format((float) $payment->amount, 2, '.', ''),
                 'reference' => $payment->reference ?: ('PAY-'.$payment->getKey()),
                 'date' => ($payment->{$dateField} ?? $payment->submitted_at)?->toISOString(),
+                'due_date' => $payment->due_through?->toDateString(),
+                'due_status' => $payment->due_through?->toDateString() < $today ? 'overdue' : 'due_today',
             ])
             ->all();
 
