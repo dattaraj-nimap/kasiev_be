@@ -25,6 +25,8 @@ class VehicleResource extends JsonResource
             'manufacturer_id' => $vehicle->manufacturer_id,
             'model' => $vehicle->model,
             'model_id' => $vehicle->model_id,
+            'category_id' => $vehicle->category_id,
+            'category' => $vehicle->category,
             'vin' => $vehicle->vin,
             'color' => $vehicle->color,
             'name' => $vehicle->name,

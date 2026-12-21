@@ -90,6 +90,11 @@ class AdminVehicleSalesOrderController extends Controller
         $items = $salesOrder->items->map(fn ($item): array => [
             'name' => (string) ($item->name ?: $item->model),
             'model' => (string) $item->model,
+            'category' => (string) ($item->category ?? '-'),
+            'vin' => (string) ($item->vin ?? '-'),
+            'registration_number' => (string) ($item->registration_number ?? '-'),
+            'color' => (string) ($item->color ?? '-'),
+            'battery_serial' => (string) ($item->battery_serial ?? '-'),
             'quantity' => (int) $item->quantity,
             'unit_price' => (float) $item->unit_price,
             'line_total' => (float) $item->unit_price * (int) $item->quantity,
@@ -107,6 +112,7 @@ class AdminVehicleSalesOrderController extends Controller
         return CommercialPdfDocument::download([
             'filename' => 'sales-order-'.$salesOrder->getKey().'.pdf',
             'doc_title' => 'SALES ORDER',
+            'show_specs' => true,
             'doc_number' => (string) $salesOrder->order_number,
             'status' => (string) $salesOrder->status,
             'org_name' => $organisation->name ?? 'ENERSCI Ltd',
@@ -148,7 +154,7 @@ class AdminVehicleSalesOrderController extends Controller
         $duplicateNumber = VehicleSalesOrder::query()->where('organisation_id', $organisationId)
             ->where('order_number', $values['order_number'])->when($existing, fn (Builder $query) => $query->whereKeyNot($existing->getKey()))->exists();
         abort_if($duplicateNumber, 409, 'This sales order number is already in use.');
-        $subtotalCents = collect($values['items'])->sum(fn (array $item): int => (int) round((float) $item['unit_price'] * 100) * (int) $item['quantity']);
+        $subtotalCents = collect($values['items'])->sum(fn (array $item): int => (int) round((float) $item['unit_price'] * 100) * (int) ($item['quantity'] ?? 1));
         $discountCents = (int) round((float) ($values['discount_amount'] ?? 0) * 100);
         abort_if($discountCents > $subtotalCents, 422, 'Discount cannot exceed the vehicle subtotal.');
         $taxRate = (float) ($values['tax_rate'] ?? 0);
@@ -180,7 +186,17 @@ class AdminVehicleSalesOrderController extends Controller
             $savedOrder->fill($attributes)->save();
             $savedOrder->items()->delete();
             foreach ($values['items'] as $item) {
-                $savedOrder->items()->create($item);
+                $savedOrder->items()->create([
+                    'name' => $item['name'],
+                    'model' => $item['model'],
+                    'category' => $item['category'] ?? null,
+                    'vin' => $item['vin'] ?? null,
+                    'registration_number' => $item['registration_number'] ?? null,
+                    'color' => $item['color'] ?? null,
+                    'battery_serial' => $item['battery_serial'] ?? null,
+                    'quantity' => (int) ($item['quantity'] ?? 1),
+                    'unit_price' => $item['unit_price'],
+                ]);
             }
 
             return $savedOrder;

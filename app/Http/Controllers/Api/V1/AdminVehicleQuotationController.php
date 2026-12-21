@@ -132,13 +132,14 @@ class AdminVehicleQuotationController extends Controller
                     'manufacturer' => $item['manufacturer'] ?? null,
                     'name' => $item['name'] ?? null,
                     'model' => $item['model'],
-                    'quantity' => $item['quantity'],
+                    'vin' => $item['vin'] ?? null,
+                    'quantity' => (int) ($item['quantity'] ?? 1),
                     'unit_price' => $item['unit_price'],
                 ]);
             }
 
             $this->recordAudit($request, $quotation, 'vehicle_quotation.created', [
-                'vehicle_count' => collect($values['items'])->sum('quantity'),
+                'vehicle_count' => collect($values['items'])->sum(fn (array $item): int => (int) ($item['quantity'] ?? 1)),
             ]);
 
             return $quotation;
@@ -190,7 +191,7 @@ class AdminVehicleQuotationController extends Controller
             foreach ($values['items'] as $item) {
                 $quotation->items()->create([
                     'manufacturer' => $item['manufacturer'] ?? null, 'name' => $item['name'] ?? null,
-                    'model' => $item['model'], 'quantity' => $item['quantity'], 'unit_price' => $item['unit_price'],
+                    'model' => $item['model'], 'vin' => $item['vin'] ?? null, 'quantity' => (int) ($item['quantity'] ?? 1), 'unit_price' => $item['unit_price'],
                 ]);
             }
             $this->recordAudit($request, $quotation, 'vehicle_quotation.updated', ['updated_fields' => array_keys($values)]);

@@ -14,7 +14,7 @@ class VehicleQuotationItem extends Model
     use HasFactory;
 
     /** @var list<string> */
-    protected $fillable = ['vehicle_quotation_id', 'manufacturer', 'model', 'quantity', 'unit_price', 'name'];
+    protected $fillable = ['vehicle_quotation_id', 'manufacturer', 'model', 'vin', 'quantity', 'unit_price', 'name'];
 
     /** @return array<string, string> */
     protected function casts(): array

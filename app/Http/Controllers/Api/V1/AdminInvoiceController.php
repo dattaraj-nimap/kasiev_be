@@ -93,6 +93,11 @@ class AdminInvoiceController extends Controller
         $items = $invoice->items->map(fn ($item): array => [
             'name' => (string) ($item->name ?: $item->model),
             'model' => (string) $item->model,
+            'category' => (string) ($item->category ?? '-'),
+            'vin' => (string) ($item->vin ?? '-'),
+            'registration_number' => (string) ($item->registration_number ?? '-'),
+            'color' => (string) ($item->color ?? '-'),
+            'battery_serial' => (string) ($item->battery_serial ?? '-'),
             'quantity' => (int) $item->quantity,
             'unit_price' => (float) $item->unit_price,
             'line_total' => (float) $item->unit_price * (int) $item->quantity,
@@ -108,6 +113,7 @@ class AdminInvoiceController extends Controller
         return CommercialPdfDocument::download([
             'filename' => 'invoice-'.$invoice->getKey().'.pdf',
             'doc_title' => 'INVOICE',
+            'show_specs' => true,
             'doc_number' => (string) $invoice->invoice_number,
             'status' => (string) $invoice->status,
             'org_name' => $organisation->name ?? 'ENERSCI Ltd',
@@ -144,7 +150,7 @@ class AdminInvoiceController extends Controller
         $duplicate = Invoice::query()->where('organisation_id', $organisationId)->where('invoice_number', $values['invoice_number'])
             ->when($invoice, fn (Builder $query) => $query->where('id', '<>', $invoice->getKey()))->exists();
         abort_if($duplicate, 409, 'This invoice number is already in use.');
-        $subtotalCents = collect($values['items'])->sum(fn (array $item): int => (int) round((float) $item['unit_price'] * 100) * (int) $item['quantity']);
+        $subtotalCents = collect($values['items'])->sum(fn (array $item): int => (int) round((float) $item['unit_price'] * 100) * (int) ($item['quantity'] ?? 1));
         $discountCents = (int) round((float) ($values['discount_amount'] ?? 0) * 100);
         abort_if($discountCents > $subtotalCents, 422, 'Discount cannot exceed the invoice subtotal.');
         $taxRate = (float) ($values['tax_rate'] ?? 0);
@@ -177,7 +183,17 @@ class AdminInvoiceController extends Controller
             $saved->fill($attributes)->save();
             $saved->items()->delete();
             foreach ($values['items'] as $item) {
-                $saved->items()->create($item);
+                $saved->items()->create([
+                    'name' => $item['name'],
+                    'model' => $item['model'],
+                    'category' => $item['category'] ?? null,
+                    'vin' => $item['vin'] ?? null,
+                    'registration_number' => $item['registration_number'] ?? null,
+                    'color' => $item['color'] ?? null,
+                    'battery_serial' => $item['battery_serial'] ?? null,
+                    'quantity' => (int) ($item['quantity'] ?? 1),
+                    'unit_price' => $item['unit_price'],
+                ]);
             }
 
             return $saved;
