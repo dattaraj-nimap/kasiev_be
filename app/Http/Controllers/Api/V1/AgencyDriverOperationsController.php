@@ -286,12 +286,24 @@ class AgencyDriverOperationsController extends Controller
 
                 $remainingPayment = (float) $payment->amount;
                 $coveredCount = 0;
+                $allocationHistory = [];
                 foreach ($dueInstallments as $dueInstallment) {
                     $outstanding = max(0, (float) $dueInstallment->amount - (float) $dueInstallment->paid_amount);
-                    if ($outstanding <= 0) continue;
+                    if ($outstanding <= 0) {
+                        continue;
+                    }
                     $applied = min($remainingPayment, $outstanding);
                     $paidAmount = round((float) $dueInstallment->paid_amount + $applied, 2);
                     $isComplete = $paidAmount >= (float) $dueInstallment->amount;
+                    $allocationHistory[] = [
+                        'installment_id' => (int) $dueInstallment->getKey(),
+                        'installment_number' => (int) $dueInstallment->installment_number,
+                        'due_date' => $dueInstallment->due_date->toDateString(),
+                        'balance_before' => number_format($outstanding, 2, '.', ''),
+                        'amount_applied' => number_format($applied, 2, '.', ''),
+                        'balance_after' => number_format(max(0, (float) $dueInstallment->amount - $paidAmount), 2, '.', ''),
+                        'status' => $isComplete ? 'paid' : 'partial',
+                    ];
                     $dueInstallment->update([
                         'paid_amount' => $paidAmount,
                         'status' => $isComplete ? 'paid' : 'due',
@@ -299,12 +311,15 @@ class AgencyDriverOperationsController extends Controller
                     ]);
                     $remainingPayment = round($remainingPayment - $applied, 2);
                     $coveredCount++;
-                    if ($remainingPayment <= 0) break;
+                    if ($remainingPayment <= 0) {
+                        break;
+                    }
                 }
                 abort_unless($remainingPayment <= 0, 409, 'The installment balances changed. Review the driver account before confirming.');
                 $payment->update([
                     'status' => 'paid',
                     'installments_covered' => $coveredCount,
+                    'installment_allocation' => $allocationHistory,
                     'pesapal_status' => 'COMPLETED',
                     'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
                     'reviewed_at' => now(),
@@ -327,9 +342,19 @@ class AgencyDriverOperationsController extends Controller
                 409,
                 'The installments covered by this payment have changed. Review the driver account before confirming.',
             );
+            $allocationHistory = $installments->map(fn (Installment $installment): array => [
+                'installment_id' => (int) $installment->getKey(),
+                'installment_number' => (int) $installment->installment_number,
+                'due_date' => $installment->due_date->toDateString(),
+                'balance_before' => number_format((float) $installment->amount, 2, '.', ''),
+                'amount_applied' => number_format((float) $installment->amount, 2, '.', ''),
+                'balance_after' => '0.00',
+                'status' => 'paid',
+            ])->all();
 
             $payment->update([
                 'status' => 'paid',
+                'installment_allocation' => $allocationHistory,
                 'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
                 'reviewed_at' => now(),
             ]);
@@ -397,8 +422,11 @@ class AgencyDriverOperationsController extends Controller
         $agency = $this->currentAgency($request, 'manage_collections');
         $this->ensureDriverBelongsToAgency($driver, $agency);
         $validated = $request->validate([
+            'amount' => ['required', 'numeric', 'gt:0', 'max:999999999999'],
             'payment_method' => ['required', 'in:cash,mpesa,airtel_money,mixx_by_yas,bank_transfer'],
             'reference' => ['nullable', 'string', 'max:120'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
         ]);
 
         $lease = $driver->leases()->where('status', 'active')->latest('start_date')->first();
@@ -412,37 +440,90 @@ class AgencyDriverOperationsController extends Controller
             ->get();
         abort_if($dueInstallments->isEmpty(), 409, 'There is no daily installment due for this driver.');
 
-        $amountDue = $dueInstallments->sum(fn (Installment $installment): float => (float) $installment->amount);
-        $payment = DB::transaction(function () use ($request, $agency, $driver, $lease, $dueInstallments, $amountDue, $today, $validated): Payment {
+        $amountCents = (int) round((float) $validated['amount'] * 100);
+        $payment = DB::transaction(function () use ($request, $agency, $driver, $lease, $dueInstallments, $amountCents, $today, $validated): Payment {
             $lockedInstallments = Installment::query()
                 ->whereIn('id', $dueInstallments->modelKeys())
                 ->where('status', 'due')
+                ->orderBy('due_date')
+                ->orderBy('installment_number')
                 ->lockForUpdate()
                 ->get();
-            abort_unless($lockedInstallments->count() === $dueInstallments->count(), 409, 'One or more due installments have already been processed.');
             abort_if($lease->payments()->where('status', 'pending')->exists(), 409, 'A driver payment is still awaiting review.');
+
+            $availableCents = $lockedInstallments->sum(fn (Installment $installment): int => max(
+                0,
+                (int) round(((float) $installment->amount - (float) $installment->paid_amount) * 100),
+            ));
+            abort_unless($amountCents > 0 && $amountCents <= $availableCents, 422, 'Amount cannot be more than this driver’s overdue and due today balance.');
+
+            $remainingCents = $amountCents;
+            $allocationHistory = [];
+            $firstInstallmentId = null;
+            foreach ($lockedInstallments as $installment) {
+                $balanceBeforeCents = max(
+                    0,
+                    (int) round(((float) $installment->amount - (float) $installment->paid_amount) * 100),
+                );
+                if ($balanceBeforeCents === 0) {
+                    continue;
+                }
+
+                $appliedCents = min($remainingCents, $balanceBeforeCents);
+                $newPaidCents = (int) round((float) $installment->paid_amount * 100) + $appliedCents;
+                $balanceAfterCents = max(0, (int) round((float) $installment->amount * 100) - $newPaidCents);
+                $isPaid = $balanceAfterCents === 0;
+                $firstInstallmentId ??= (int) $installment->getKey();
+                $allocationHistory[] = [
+                    'installment_id' => (int) $installment->getKey(),
+                    'installment_number' => (int) $installment->installment_number,
+                    'due_date' => $installment->due_date->toDateString(),
+                    'balance_before' => number_format($balanceBeforeCents / 100, 2, '.', ''),
+                    'amount_applied' => number_format($appliedCents / 100, 2, '.', ''),
+                    'balance_after' => number_format($balanceAfterCents / 100, 2, '.', ''),
+                    'status' => $isPaid ? 'paid' : 'partial',
+                ];
+                $installment->update([
+                    'paid_amount' => number_format($newPaidCents / 100, 2, '.', ''),
+                    'status' => $isPaid ? 'paid' : 'due',
+                    'paid_at' => $isPaid ? now() : null,
+                ]);
+                $remainingCents -= $appliedCents;
+                if ($remainingCents === 0) {
+                    break;
+                }
+            }
+            abort_unless($remainingCents === 0, 409, 'Installment balances changed. Refresh and try again.');
+
+            $attachment = $request->file('attachment');
 
             $payment = Payment::query()->create([
                 'organisation_id' => $agency->organisation_id,
                 'agency_id' => $agency->getKey(),
                 'driver_id' => $driver->getKey(),
                 'lease_id' => $lease->getKey(),
+                'installment_id' => $firstInstallmentId,
                 'submitted_by_user_id' => $request->user()->getAuthIdentifier(),
                 'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
-                'amount' => $amountDue,
-                'installments_covered' => $lockedInstallments->count(),
+                'amount' => number_format($amountCents / 100, 2, '.', ''),
+                'installments_covered' => count($allocationHistory),
+                'installment_allocation' => $allocationHistory,
                 'due_through' => $today,
                 'payment_method' => $validated['payment_method'],
                 'source' => 'agent_staff',
                 'status' => 'paid',
                 'reference' => $validated['reference'] ?? null,
+                'name' => 'Payment collected for '.$driver->user?->name,
+                'payer' => $driver->user?->name,
+                'currency' => 'TZS',
+                'payment_date' => $today,
+                'settled_date' => $today,
+                'notes' => $validated['notes'] ?? null,
+                'attachment_path' => $attachment?->store('payment-receipts', 'local'),
+                'attachment_name' => $attachment?->getClientOriginalName(),
                 'submitted_at' => now(),
                 'reviewed_at' => now(),
             ]);
-
-            Installment::query()
-                ->whereKey($lockedInstallments->modelKeys())
-                ->update(['status' => 'paid', 'paid_at' => now()]);
             $this->recordAudit($request, 'driver.payment_collected', $payment, []);
 
             return $payment->load('lease:id,lease_number');

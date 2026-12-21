@@ -19,6 +19,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -96,9 +97,11 @@ class DriverPortalController extends Controller
             ->orderBy('installment_number')
             ->get();
         $today = now('Africa/Dar_es_Salaam')->toDateString();
-        $firstDue = $installments->first(fn (Installment $installment): bool => $installment->status === 'due'
+        $dueThroughToday = $installments->filter(fn (Installment $installment): bool => $installment->status === 'due'
             && $installment->due_date->toDateString() <= $today
-            && (float) $installment->paid_amount < (float) $installment->amount);
+        );
+        $firstDue = $dueThroughToday->first(fn (Installment $installment): bool => (float) $installment->paid_amount < (float) $installment->amount);
+        $dueBalance = $dueThroughToday->sum(fn (Installment $installment): float => max(0, (float) $installment->amount - (float) $installment->paid_amount));
 
         return response()->json([
             'data' => $installments->map(fn (Installment $installment): array => [
@@ -115,6 +118,7 @@ class DriverPortalController extends Controller
                     : $installment->status,
                 'paid_at' => $installment->paid_at?->toISOString(),
             ]),
+            'due_balance' => number_format((float) $dueBalance, 2, '.', ''),
         ]);
     }
 
@@ -127,7 +131,7 @@ class DriverPortalController extends Controller
                 ->where('driver_id', $driver->getKey())
                 ->with('lease:id,lease_number')
                 ->latest('submitted_at')
-                  ->paginate(min(100, max(1, (int) $request->query('per_page', 30))))
+                ->paginate(min(100, max(1, (int) $request->query('per_page', 30))))
                 ->withQueryString(),
         );
     }
@@ -231,7 +235,7 @@ class DriverPortalController extends Controller
 
     public function supportCategories(): JsonResponse
     {
-        $categories = \Illuminate\Support\Facades\DB::table('support_categories')
+        $categories = DB::table('support_categories')
             ->where('active', true)
             ->orderBy('name')
             ->get(['id', 'name']);

@@ -12,6 +12,7 @@ class WorkspaceModuleSeeder extends Seeder
 {
     /** @var list<array<string, mixed>> */
     public const DEFAULT_MODULES = [
+        ['key' => 'agency-payment-history', 'label' => 'Payment History', 'menu' => 'Finance', 'menu_sort_order' => 30, 'sort_order' => 25, 'href' => 'modules/payments/history.php', 'icon' => '◷', 'required_permission' => 'view_agency_payment_history', 'supports_write' => false, 'supports_approve' => false, 'supports_export' => false],
         ['key' => 'agents', 'label' => 'Agent applications', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 10, 'href' => 'modules/agents/list.php', 'icon' => '◎'],
         ['key' => 'vehicles', 'label' => 'Vehicle inventory', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 20, 'href' => 'modules/vehicles/list.php', 'icon' => '◈'],
         ['key' => 'quotes', 'label' => 'Quotations', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 30, 'href' => 'modules/quotes/list.php', 'icon' => '▤'],
@@ -66,12 +67,25 @@ class WorkspaceModuleSeeder extends Seeder
                 }
             }
 
+            WorkspaceModule::query()
+                ->where('key', 'agency-payment-history')
+                ->update(['required_permission' => 'view_agency_payment_history']);
+
             $superadmin = Role::query()->whereNull('organisation_id')->where('slug', 'superadmin')->first();
             if ($superadmin) {
                 $superadmin->permissions()->syncWithoutDetaching(
                     Permission::query()->where('code', 'like', '%.%')->pluck('id')->all(),
                 );
             }
+
+            $agencyPaymentHistoryPermission = Permission::query()->firstOrCreate(
+                ['code' => 'view_agency_payment_history'],
+                ['name' => 'View agency payment history'],
+            );
+            Role::query()
+                ->whereNull('organisation_id')
+                ->whereIn('slug', ['agent-admin-owner', 'agent-manager', 'collection-agent', 'superadmin'])
+                ->each(fn (Role $role) => $role->permissions()->syncWithoutDetaching([$agencyPaymentHistoryPermission->getKey()]));
         });
     }
 }

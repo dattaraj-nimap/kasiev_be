@@ -104,7 +104,7 @@ class AgencyOperationsController extends Controller
         return response()->json(['data' => [
             'agencies' => $agencies,
             'drivers' => $drivers->map(fn (Driver $driver): array => ['id' => $driver->id, 'agency_id' => $driver->agency_id, 'driver_number' => $driver->driver_number, 'name' => $driver->user?->name, 'phone' => $driver->user?->phone]),
-            'leases' => $leases->map(fn (Lease $lease): array => ['id' => $lease->id, 'agency_id' => $lease->agency_id, 'lease_number' => $lease->lease_number, 'driver_id' => $lease->driver_id, 'driver_name' => $lease->driver?->user?->name, 'vehicle_id' => $lease->vehicle_id, 'vehicle' => $lease->vehicle?->registration_number]),
+            'leases' => $leases->map(fn (Lease $lease): array => ['id' => $lease->id, 'agency_id' => $lease->agency_id, 'lease_number' => $lease->lease_number, 'driver_id' => $lease->driver_id, 'driver_name' => $lease->driver?->user?->name, 'vehicle_id' => $lease->vehicle_id, 'vehicle' => $lease->vehicle?->registration_number, 'status' => $lease->status]),
             'overdue_installments' => $overdueInstallments,
             'vehicles' => $vehicles,
             'handover_vehicles' => Vehicle::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->where('status', 'assigned')->orderBy('registration_number')->get(['id', 'agency_id', 'registration_number', 'manufacturer', 'model']),
@@ -219,6 +219,9 @@ class AgencyOperationsController extends Controller
         }
         if ($module === 'support') {
             $items = array_map(fn (object $row): array => $this->supportResource((array) $row), $items);
+        }
+        if ($module === 'payments') {
+            $items = array_map(fn (Payment $payment): array => (new PaymentResource($payment))->toArray($request), $items);
         }
 
         return response()->json(['data' => $items, 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()], 'links' => ['first' => $page->url(1), 'last' => $page->url($page->lastPage()), 'prev' => $page->previousPageUrl(), 'next' => $page->nextPageUrl()]]);
@@ -1144,30 +1147,73 @@ class AgencyOperationsController extends Controller
 
                     if ($lockedPayment->payment_method === 'pesapal' && $lockedPayment->installment_id) {
                         abort_unless($lockedPayment->driver_submitted_at && $lockedPayment->pesapal_status === 'COMPLETED', 409, 'The Pesapal payment must be completed and submitted by the driver first.');
-                        $installment = Installment::query()
-                            ->whereKey($lockedPayment->installment_id)
-                            ->where('lease_id', $lease->getKey())
-                            ->lockForUpdate()
-                            ->firstOrFail();
-                        abort_unless(
-                            $installment->status === 'due'
-                                && $installment->due_date->toDateString() <= now('Africa/Dar_es_Salaam')->toDateString()
-                                && number_format((float) $installment->amount, 2, '.', '') === number_format((float) $lockedPayment->amount, 2, '.', ''),
-                            409,
-                            'The installment no longer matches this payment. Review the driver account before confirming.',
-                        );
-                        $firstDueInstallment = $lease->installments()
+                        $dueInstallments = $lease->installments()
                             ->where('status', 'due')
                             ->whereDate('due_date', '<=', now('Africa/Dar_es_Salaam')->toDateString())
                             ->orderBy('due_date')
                             ->orderBy('installment_number')
-                            ->first();
-                        abort_unless($firstDueInstallment?->is($installment), 409, 'An earlier installment must be reviewed before confirming this payment.');
+                            ->lockForUpdate()
+                            ->get();
+                        $firstDueInstallment = $dueInstallments->first(fn (Installment $installment): bool => (float) $installment->paid_amount < (float) $installment->amount);
+                        abort_unless(
+                            $firstDueInstallment && (int) $firstDueInstallment->getKey() === (int) $lockedPayment->installment_id,
+                            409,
+                            'An earlier installment must be paid first.',
+                        );
 
-                        $installment->update(['status' => 'paid', 'paid_at' => now()]);
+                        $remainingPaymentCents = (int) round((float) $lockedPayment->amount * 100);
+                        $availableDueCents = $dueInstallments->sum(fn (Installment $installment): int => max(
+                            0,
+                            (int) round(((float) $installment->amount - (float) $installment->paid_amount) * 100),
+                        ));
+                        abort_unless(
+                            $remainingPaymentCents > 0 && $remainingPaymentCents <= $availableDueCents,
+                            409,
+                            'The payment is greater than the remaining overdue and today balance.',
+                        );
+
+                        $coveredCount = 0;
+                        $allocationHistory = [];
+                        foreach ($dueInstallments as $dueInstallment) {
+                            $outstandingCents = max(
+                                0,
+                                (int) round(((float) $dueInstallment->amount - (float) $dueInstallment->paid_amount) * 100),
+                            );
+                            if ($outstandingCents === 0) {
+                                continue;
+                            }
+
+                            $appliedCents = min($remainingPaymentCents, $outstandingCents);
+                            $paidAmountCents = (int) round((float) $dueInstallment->paid_amount * 100) + $appliedCents;
+                            $balanceAfterCents = max(0, (int) round((float) $dueInstallment->amount * 100) - $paidAmountCents);
+                            $isComplete = $paidAmountCents >= (int) round((float) $dueInstallment->amount * 100);
+                            $allocationHistory[] = [
+                                'installment_id' => (int) $dueInstallment->getKey(),
+                                'installment_number' => (int) $dueInstallment->installment_number,
+                                'due_date' => $dueInstallment->due_date->toDateString(),
+                                'balance_before' => number_format($outstandingCents / 100, 2, '.', ''),
+                                'amount_applied' => number_format($appliedCents / 100, 2, '.', ''),
+                                'balance_after' => number_format($balanceAfterCents / 100, 2, '.', ''),
+                                'status' => $isComplete ? 'paid' : 'partial',
+                            ];
+                            $dueInstallment->update([
+                                'paid_amount' => number_format($paidAmountCents / 100, 2, '.', ''),
+                                'status' => $isComplete ? 'paid' : 'due',
+                                'paid_at' => $isComplete ? now() : null,
+                            ]);
+
+                            $remainingPaymentCents -= $appliedCents;
+                            $coveredCount++;
+                            if ($remainingPaymentCents === 0) {
+                                break;
+                            }
+                        }
+                        abort_unless($remainingPaymentCents === 0, 409, 'The installment balances changed. Review the driver account before confirming.');
+
                         $lockedPayment->update([
                             'status' => 'paid',
-                            'installments_covered' => 1,
+                            'installments_covered' => $coveredCount,
+                            'installment_allocation' => $allocationHistory,
                             'pesapal_status' => 'COMPLETED',
                             'reviewed_by_user_id' => $request->user()->id,
                             'reviewed_at' => now(),
@@ -1189,7 +1235,23 @@ class AgencyOperationsController extends Controller
                     }
                     abort_unless($coveredCents === (int) round((float) $payment->amount * 100), 409, 'Payment must exactly cover one or more outstanding installments.');
                     $covered->each(fn (Installment $item) => $item->update(['status' => 'paid', 'paid_at' => now()]));
-                    $lockedPayment->update(['status' => 'paid', 'installments_covered' => $covered->count(), 'reviewed_by_user_id' => $request->user()->id, 'reviewed_at' => now(), 'review_note' => $request->input('note')]);
+                    $allocationHistory = $covered->map(fn (Installment $item): array => [
+                        'installment_id' => (int) $item->getKey(),
+                        'installment_number' => (int) $item->installment_number,
+                        'due_date' => $item->due_date->toDateString(),
+                        'balance_before' => number_format((float) $item->amount, 2, '.', ''),
+                        'amount_applied' => number_format((float) $item->amount, 2, '.', ''),
+                        'balance_after' => '0.00',
+                        'status' => 'paid',
+                    ])->all();
+                    $lockedPayment->update([
+                        'status' => 'paid',
+                        'installments_covered' => $covered->count(),
+                        'installment_allocation' => $allocationHistory,
+                        'reviewed_by_user_id' => $request->user()->id,
+                        'reviewed_at' => now(),
+                        'review_note' => $request->input('note'),
+                    ]);
 
                     return $lockedPayment;
                 });

@@ -45,6 +45,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'view_own_profile' => 'View own driver profile',
                 'submit_own_payment' => 'Submit own daily payment',
                 'view_own_payment_history' => 'View own payment history',
+                'view_agency_payment_history' => 'View agency payment history',
             ];
 
             $actionLabels = [
@@ -149,7 +150,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     'name' => 'Agent Admin / Owner',
                     'description' => 'Own agency records only',
                     'permissions' => array_merge(
-                        ['manage_agency_users', 'manage_drivers', 'manage_collections'],
+                        ['manage_agency_users', 'manage_drivers', 'manage_collections', 'view_agency_payment_history'],
                         $expand(['drivers', 'agreements', 'handovers', 'clearance', 'installments', 'payments', 'reconciliation', 'arrears', 'support', 'users'], ['drivers', 'agreements', 'handovers', 'clearance', 'payments', 'reconciliation', 'arrears', 'support', 'users']),
                     ),
                 ],
@@ -157,7 +158,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     'name' => 'Manager',
                     'description' => 'Own agency records only',
                     'permissions' => array_merge(
-                        ['manage_drivers'],
+                        ['manage_drivers', 'view_agency_payment_history'],
                         $expand(['drivers', 'agreements', 'handovers', 'clearance', 'installments', 'payments', 'arrears', 'support'], ['drivers', 'agreements', 'handovers', 'clearance']),
                     ),
                 ],
@@ -165,7 +166,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     'name' => 'Collection Agent',
                     'description' => 'Own agency records only',
                     'permissions' => array_merge(
-                        ['manage_collections'],
+                        ['manage_collections', 'view_agency_payment_history'],
                         $expand(['installments', 'payments', 'reconciliation', 'arrears', 'support'], ['payments', 'arrears', 'support']),
                     ),
                 ],
