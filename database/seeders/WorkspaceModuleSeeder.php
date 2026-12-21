@@ -24,6 +24,7 @@ class WorkspaceModuleSeeder extends Seeder
         ['key' => 'contracts', 'label' => 'ENERSCI–Agent contracts', 'menu' => 'Leasing', 'menu_sort_order' => 20, 'sort_order' => 50, 'href' => 'modules/contracts/list.php', 'icon' => '▤'],
         ['key' => 'installments', 'label' => 'Instalment schedule', 'menu' => 'Finance', 'menu_sort_order' => 30, 'sort_order' => 10, 'href' => 'modules/installments/list.php', 'icon' => '◷'],
         ['key' => 'payments', 'label' => 'Payments and receipts', 'menu' => 'Finance', 'menu_sort_order' => 30, 'sort_order' => 20, 'href' => 'modules/payments/list.php', 'icon' => '▰'],
+        ['key' => 'payment-history', 'label' => 'Payment History', 'menu' => 'Finance', 'menu_sort_order' => 30, 'sort_order' => 25, 'href' => 'modules/payments/history.php', 'icon' => '◷', 'required_permission' => 'view_own_payment_history'],
         ['key' => 'reconciliation', 'label' => 'Reconciliation', 'menu' => 'Finance', 'menu_sort_order' => 30, 'sort_order' => 30, 'href' => 'modules/reconciliation/list.php', 'icon' => '≋'],
         ['key' => 'arrears', 'label' => 'Arrears and recovery', 'menu' => 'Finance', 'menu_sort_order' => 30, 'sort_order' => 40, 'href' => 'modules/arrears/list.php', 'icon' => '⚑'],
         ['key' => 'reports', 'label' => 'Reports', 'menu' => 'Reports', 'menu_sort_order' => 40, 'sort_order' => 10, 'href' => 'modules/reports/list.php', 'icon' => '↗', 'required_permission' => 'manage_organisations'],
