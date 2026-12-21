@@ -77,39 +77,13 @@ class AgencyVehicleQuotationController extends Controller
                 );
             }
 
-            $salesOrder = VehicleSalesOrder::query()->create([
-                'organisation_id' => $agency->organisation_id,
-                'agency_id' => $agency->getKey(),
-                'vehicle_quotation_id' => $lockedQuotation->getKey(),
-                'initiated_by_user_id' => $request->user()->getAuthIdentifier(),
-                'completed_by_user_id' => $request->user()->getAuthIdentifier(),
-                'order_number' => 'SO-'.str_pad((string) $lockedQuotation->getKey(), 8, '0', STR_PAD_LEFT),
-                'name' => $lockedQuotation->name ? str_replace('Quote', 'Order', $lockedQuotation->name) : null,
-                'contract_reference' => $lockedQuotation->contract_reference,
-                'order_date' => today('Africa/Dar_es_Salaam'),
-                'currency' => $lockedQuotation->currency,
-                'total_amount' => $lockedQuotation->total_amount,
-                'status' => 'completed',
-                'initiated_at' => now(),
-                'completed_at' => now(),
-            ]);
-
-            foreach ($items as $item) {
-                $salesOrder->items()->create([
-                    'name' => $item->name ?: $item->model,
-                    'model' => $item->model,
-                    'quantity' => $item->quantity,
-                    'unit_price' => $item->unit_price,
-                ]);
-            }
-
             foreach ($items as $item) {
                 foreach ($vehicles->where('reserved_for_quotation_item_id', $item->getKey()) as $vehicle) {
                     abort_unless($vehicle->agency_id === null && $vehicle->status === 'reserved', 409, 'A reserved vehicle is no longer available for transfer.');
                     VehicleAgencyAssignment::query()->create([
                         'vehicle_id' => $vehicle->getKey(),
                         'agency_id' => $agency->getKey(),
-                        'vehicle_sales_order_id' => $salesOrder->getKey(),
+                        'vehicle_sales_order_id' => null,
                         'vehicle_quotation_item_id' => $item->getKey(),
                         'assigned_by_user_id' => $request->user()->getAuthIdentifier(),
                         'contract_reference' => $lockedQuotation->contract_reference,
@@ -135,7 +109,6 @@ class AgencyVehicleQuotationController extends Controller
                 'decision_note' => $request->validated('decision_note'),
             ]);
             $this->recordAudit($request, $lockedQuotation, 'vehicle_quotation.approved_and_transferred', [
-                'sales_order_id' => $salesOrder->getKey(),
                 'vehicle_ids' => $vehicles->modelKeys(),
             ]);
 
@@ -153,7 +126,7 @@ class AgencyVehicleQuotationController extends Controller
         ]);
 
         return response()->json([
-            'message' => 'Quotation approved. A sales order was created and the vehicles were transferred to your agency inventory.',
+            'message' => 'Quotation approved and the vehicles were transferred to your agency inventory.',
             'data' => new VehicleQuotationResource($quotation->load(['agency:id,name', 'items.agencyAssignments.vehicle', 'salesOrder'])),
         ]);
     }

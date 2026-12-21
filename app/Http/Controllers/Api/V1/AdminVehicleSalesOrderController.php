@@ -25,7 +25,7 @@ class AdminVehicleSalesOrderController extends Controller
     {
         $filters = $request->validate([
             'agency_id' => ['sometimes', 'integer'],
-            'status' => ['sometimes', 'in:draft,confirmed,completed,pending,cancelled'],
+            'status' => ['sometimes', 'in:confirmed,completed,cancelled'],
             'search' => ['sometimes', 'string', 'max:180'],
             'region' => ['sometimes', 'string', 'max:120'],
             'agency_name' => ['sometimes', 'string', 'max:180'],
@@ -42,7 +42,7 @@ class AdminVehicleSalesOrderController extends Controller
                 ->when(isset($filters['agency_id']), fn (Builder $query) => $query->where('agency_id', $filters['agency_id']))
                 ->when($filters['region'] ?? null, fn (Builder $query, string $region) => $query->whereHas('agency.region', fn (Builder $regionQuery) => $regionQuery->where('name', $region)))
                 ->when($filters['agency_name'] ?? null, fn (Builder $query, string $name) => $query->whereHas('agency', fn (Builder $agencyQuery) => $agencyQuery->where('name', 'like', "%{$name}%")))
-                ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('status', $status === 'confirmed' ? 'completed' : $status))
+                ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('status', $status))
                 ->when($filters['search'] ?? null, fn (Builder $query, string $search) => $query->where(function (Builder $subQuery) use ($search): void {
                     $subQuery->where('order_number', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%");
                 }))
@@ -173,7 +173,7 @@ class AdminVehicleSalesOrderController extends Controller
                 'notes' => $values['notes'] ?? null, 'terms' => $values['terms'] ?? [],
                 'initiated_at' => $existing?->initiated_at ?? now(),
                 'completed_at' => $existing?->completed_at ?? now(),
-                'status' => $existing?->status ?? 'completed',
+                'status' => $existing?->status ?? 'confirmed',
             ];
             if ($attachment) {
                 if ($existing?->attachment_path) {
@@ -208,5 +208,41 @@ class AdminVehicleSalesOrderController extends Controller
             'message' => $existing ? 'Sales order updated.' : 'Sales order created.',
             'data' => new VehicleSalesOrderResource($saved->load(['agency:id,name,region_id', 'agency.region:id,name', 'quotation.items.agencyAssignments.vehicle', 'items'])),
         ], $statusCode);
+    }
+
+    public function complete(VehicleSalesOrder $salesOrder): JsonResponse
+    {
+        abort_unless($salesOrder->organisation_id === Organisation::query()->value('id'), 404);
+        abort_unless($salesOrder->status === 'confirmed', 409, 'Only confirmed sales orders can be marked completed.');
+
+        $salesOrder->update([
+            'status' => 'completed',
+            'completed_at' => now(),
+        ]);
+
+        return response()->json([
+            'message' => 'Sales order marked as completed.',
+            'data' => new VehicleSalesOrderResource($salesOrder->refresh()->load(['agency:id,name,region_id', 'agency.region:id,name', 'quotation.items.agencyAssignments.vehicle', 'items'])),
+        ]);
+    }
+
+    public function cancel(Request $request, VehicleSalesOrder $salesOrder): JsonResponse
+    {
+        abort_unless($salesOrder->organisation_id === Organisation::query()->value('id'), 404);
+        abort_unless($salesOrder->status === 'confirmed', 409, 'Only confirmed sales orders can be cancelled.');
+        abort_if($salesOrder->invoices()->exists(), 409, 'A sales order with an invoice cannot be cancelled.');
+
+        $validated = $request->validate(['note' => ['nullable', 'string', 'max:700']]);
+        $note = trim((string) ($validated['note'] ?? ''));
+
+        $salesOrder->update([
+            'status' => 'cancelled',
+            'notes' => $note !== '' ? trim(($salesOrder->notes ? $salesOrder->notes . "\n" : '') . 'Cancelled: ' . $note) : $salesOrder->notes,
+        ]);
+
+        return response()->json([
+            'message' => 'Sales order cancelled.',
+            'data' => new VehicleSalesOrderResource($salesOrder->refresh()->load(['agency:id,name,region_id', 'agency.region:id,name', 'quotation.items.agencyAssignments.vehicle', 'items'])),
+        ]);
     }
 }
