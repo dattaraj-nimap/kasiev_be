@@ -451,12 +451,13 @@ class AdminDashboardController extends Controller
                 $query->where('payment_method', '!=', 'pesapal')
                     ->orWhere('pesapal_status', 'COMPLETED');
             });
-        $pendingPayments = Payment::query()
-            ->with('driver.user:id,name')
-            ->where('organisation_id', $organisationId)
-            ->where('agency_id', $agencyId)
-            ->where('status', 'pending')
-            ->whereNull('driver_submitted_at');
+        $dueThroughToday = Installment::query()
+            ->with('lease.driver.user:id,name')
+            ->where('status', 'due')
+            ->whereDate('due_date', '<=', $today)
+            ->whereHas('lease', fn (Builder $query) => $query
+                ->where('organisation_id', $organisationId)
+                ->where('agency_id', $agencyId));
         $paymentRows = fn (Builder $query, string $dateField, string $sort): array => $query
             ->orderBy($dateField, $sort)
             ->limit(5)
@@ -481,7 +482,19 @@ class AdminDashboardController extends Controller
             ->whereBetween('reviewed_at', [$now->startOfDay()->utc(), $now->endOfDay()->utc()]);
         $confirmedTodayItems = $paymentRows(clone $confirmedToday, 'reviewed_at', 'desc');
         $awaitingReviewItems = $paymentRows(clone $awaitingReview, 'submitted_at', 'asc');
-        $pendingItems = $paymentRows(clone $pendingPayments, 'submitted_at', 'asc');
+        $dueThroughTodayItems = (clone $dueThroughToday)
+            ->orderBy('due_date')
+            ->orderBy('installment_number')
+            ->get()
+            ->map(fn (Installment $installment): array => [
+                'id' => (int) $installment->getKey(),
+                'driver_id' => (int) $installment->lease->driver_id,
+                'driver_name' => $installment->lease->driver?->user?->name ?: 'Driver',
+                'amount' => number_format((float) $installment->amount, 2, '.', ''),
+                'due_date' => $installment->due_date?->toDateString(),
+                'due_status' => $installment->due_date?->toDateString() < $today ? 'overdue' : 'due_today',
+            ])
+            ->all();
 
         $activity = collect();
         Payment::query()
@@ -557,9 +570,9 @@ class AdminDashboardController extends Controller
                 'items' => $confirmedTodayItems,
             ],
             'pending_payments' => [
-                'count' => (clone $pendingPayments)->count(),
-                'amount' => number_format((float) (clone $pendingPayments)->sum('amount'), 2, '.', ''),
-                'items' => $pendingItems,
+                'count' => (clone $dueThroughToday)->count(),
+                'amount' => number_format((float) (clone $dueThroughToday)->sum('amount'), 2, '.', ''),
+                'items' => $dueThroughTodayItems,
             ],
         ];
     }
