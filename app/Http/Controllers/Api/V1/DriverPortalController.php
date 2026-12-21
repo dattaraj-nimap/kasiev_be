@@ -53,16 +53,13 @@ class DriverPortalController extends Controller
         }
 
         $today = now('Africa/Dar_es_Salaam')->toDateString();
-        $installments = $lease->installments();
-        $dueToday = (clone $installments)->where('status', 'due')->whereDate('due_date', $today)->sum('amount');
-        $arrears = (clone $installments)->where('status', 'due')->whereDate('due_date', '<', $today)->sum('amount');
-        $amountDue = (clone $installments)->where('status', 'due')->whereDate('due_date', '<=', $today)->sum('amount');
-        $remainingBalance = (clone $installments)->where('status', 'due')->sum('amount');
-        $nextDueDate = (clone $installments)
-            ->where('status', 'due')
-            ->whereDate('due_date', '>=', $today)
-            ->orderBy('due_date')
-            ->value('due_date');
+        $installmentRows = $lease->installments()->orderBy('due_date')->orderBy('installment_number')->get();
+        $outstanding = fn (Installment $installment): float => max(0, (float) $installment->amount - (float) $installment->paid_amount);
+        $dueToday = $installmentRows->where('status', 'due')->filter(fn (Installment $i): bool => $i->due_date->toDateString() === $today)->sum($outstanding);
+        $arrears = $installmentRows->where('status', 'due')->filter(fn (Installment $i): bool => $i->due_date->toDateString() < $today)->sum($outstanding);
+        $amountDue = $installmentRows->where('status', 'due')->filter(fn (Installment $i): bool => $i->due_date->toDateString() <= $today)->sum($outstanding);
+        $remainingBalance = $installmentRows->where('status', 'due')->sum($outstanding);
+        $nextDueDate = $installmentRows->first(fn (Installment $i): bool => $i->status === 'due' && $outstanding($i) > 0 && $i->due_date->toDateString() >= $today)?->due_date;
 
         return response()->json([
             'data' => [
@@ -72,7 +69,7 @@ class DriverPortalController extends Controller
                 'due_today' => number_format((float) $dueToday, 2, '.', ''),
                 'arrears' => number_format((float) $arrears, 2, '.', ''),
                 'remaining_balance' => number_format((float) $remainingBalance, 2, '.', ''),
-                'paid_installments' => (clone $installments)->where('status', 'paid')->count(),
+                'paid_installments' => $installmentRows->where('status', 'paid')->count(),
                 'installment_count' => $lease->installment_count,
                 'next_due_date' => $nextDueDate,
             ],
@@ -99,12 +96,9 @@ class DriverPortalController extends Controller
             ->orderBy('installment_number')
             ->get();
         $today = now('Africa/Dar_es_Salaam')->toDateString();
-        $firstDueInstallmentId = $lease->installments()
-            ->where('status', 'due')
-            ->whereDate('due_date', '<=', $today)
-            ->orderBy('due_date')
-            ->orderBy('installment_number')
-            ->value('id');
+        $firstDue = $installments->first(fn (Installment $installment): bool => $installment->status === 'due'
+            && $installment->due_date->toDateString() <= $today
+            && (float) $installment->paid_amount < (float) $installment->amount);
 
         return response()->json([
             'data' => $installments->map(fn (Installment $installment): array => [
@@ -112,7 +106,9 @@ class DriverPortalController extends Controller
                 'installment_number' => $installment->installment_number,
                 'due_date' => $installment->due_date->toDateString(),
                 'amount' => $installment->amount,
-                'can_pay' => (int) $installment->getKey() === (int) $firstDueInstallmentId,
+                'paid_amount' => $installment->paid_amount,
+                'amount_remaining' => number_format(max(0, (float) $installment->amount - (float) $installment->paid_amount), 2, '.', ''),
+                'can_pay' => $firstDue && (int) $installment->getKey() === (int) $firstDue->getKey(),
                 'status' => $installment->status === 'due'
                     && $installment->due_date->toDateString() < $today
                     ? 'missed'
@@ -131,7 +127,7 @@ class DriverPortalController extends Controller
                 ->where('driver_id', $driver->getKey())
                 ->with('lease:id,lease_number')
                 ->latest('submitted_at')
-                ->paginate(30)
+                  ->paginate(min(100, max(1, (int) $request->query('per_page', 30))))
                 ->withQueryString(),
         );
     }

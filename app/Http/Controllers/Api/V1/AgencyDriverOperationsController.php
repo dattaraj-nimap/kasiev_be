@@ -270,25 +270,41 @@ class AgencyDriverOperationsController extends Controller
                     ->where('lease_id', $lease->getKey())
                     ->lockForUpdate()
                     ->firstOrFail();
-                abort_unless(
-                    $installment->status === 'due'
-                        && $installment->due_date->toDateString() <= now('Africa/Dar_es_Salaam')->toDateString()
-                        && number_format((float) $installment->amount, 2, '.', '') === number_format((float) $payment->amount, 2, '.', ''),
-                    409,
-                    'The installment no longer matches this payment. Review the driver account before confirming.',
-                );
-                $firstDueInstallment = $lease->installments()
+                $dueInstallments = $lease->installments()
                     ->where('status', 'due')
                     ->whereDate('due_date', '<=', now('Africa/Dar_es_Salaam')->toDateString())
                     ->orderBy('due_date')
                     ->orderBy('installment_number')
-                    ->first();
-                abort_unless($firstDueInstallment?->is($installment), 409, 'An earlier installment must be reviewed before confirming this payment.');
+                    ->lockForUpdate()
+                    ->get();
+                $firstDueInstallment = $dueInstallments->first(fn (Installment $row): bool => (float) $row->paid_amount < (float) $row->amount);
+                abort_unless($installment->status === 'due'
+                    && $installment->due_date->toDateString() <= now('Africa/Dar_es_Salaam')->toDateString()
+                    && $firstDueInstallment?->is($installment), 409, 'An earlier installment must be paid first.');
+                $availableDue = $dueInstallments->sum(fn (Installment $row): float => max(0, (float) $row->amount - (float) $row->paid_amount));
+                abort_unless((float) $payment->amount > 0 && (float) $payment->amount <= $availableDue, 409, 'The payment is greater than the remaining overdue and today balance.');
 
-                $installment->update(['status' => 'paid', 'paid_at' => now()]);
+                $remainingPayment = (float) $payment->amount;
+                $coveredCount = 0;
+                foreach ($dueInstallments as $dueInstallment) {
+                    $outstanding = max(0, (float) $dueInstallment->amount - (float) $dueInstallment->paid_amount);
+                    if ($outstanding <= 0) continue;
+                    $applied = min($remainingPayment, $outstanding);
+                    $paidAmount = round((float) $dueInstallment->paid_amount + $applied, 2);
+                    $isComplete = $paidAmount >= (float) $dueInstallment->amount;
+                    $dueInstallment->update([
+                        'paid_amount' => $paidAmount,
+                        'status' => $isComplete ? 'paid' : 'due',
+                        'paid_at' => $isComplete ? now() : null,
+                    ]);
+                    $remainingPayment = round($remainingPayment - $applied, 2);
+                    $coveredCount++;
+                    if ($remainingPayment <= 0) break;
+                }
+                abort_unless($remainingPayment <= 0, 409, 'The installment balances changed. Review the driver account before confirming.');
                 $payment->update([
                     'status' => 'paid',
-                    'installments_covered' => 1,
+                    'installments_covered' => $coveredCount,
                     'pesapal_status' => 'COMPLETED',
                     'reviewed_by_user_id' => $request->user()->getAuthIdentifier(),
                     'reviewed_at' => now(),
