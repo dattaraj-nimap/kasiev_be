@@ -25,6 +25,7 @@ use App\Services\PesapalClient;
 use App\Support\SimplePdfDocument;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -125,6 +126,7 @@ class AgencyOperationsController extends Controller
         $filters = $request->validate([
             'agency_id' => ['sometimes', 'integer'], 'driver_id' => ['sometimes', 'integer'], 'lease_id' => ['sometimes', 'integer'],
             'status' => ['sometimes', 'string', 'max:30'], 'search' => ['sometimes', 'string', 'max:180'],
+            'assignment' => ['sometimes', 'in:unassigned,assigned'], 'follow_up' => ['sometimes', 'in:due'],
             'region' => ['sometimes', 'string', 'max:120'], 'priority' => ['sometimes', 'string', 'max:30'], 'risk' => ['sometimes', 'string', 'max:30'],
             'plan' => ['sometimes', 'string', 'max:60'], 'channel' => ['sometimes', 'string', 'max:60'],
             'date_from' => ['sometimes', 'date_format:Y-m-d'], 'date_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:date_from'],
@@ -140,7 +142,15 @@ class AgencyOperationsController extends Controller
         }
         $query = match ($module) {
             'agreements' => Lease::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn (Builder $q, string $region) => $q->whereHas('agency.region', fn (Builder $r) => $r->where('name', $region)))->with(['agency:id,name', 'driver.user:id,name,phone', 'vehicle:id,registration_number,model'])->when($filters['driver_id'] ?? null, fn (Builder $q, int $id) => $q->where('driver_id', $id))->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status === 'complete' ? 'completed' : $status))->when($filters['plan'] ?? null, fn (Builder $q, string $plan) => $q->where('plan', $plan))->when($filters['search'] ?? null, fn (Builder $q, string $search) => $q->where(fn (Builder $s) => $s->where('lease_number', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")))->latest('id'),
-            'arrears' => DB::table('arrears_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn ($q, string $region) => $q->whereIn('agency_id', Agency::query()->whereHas('region', fn (Builder $r) => $r->where('name', $region))->select('id')))->when($filters['driver_id'] ?? null, fn ($q, int $id) => $q->where('driver_id', $id))->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status === 'completed' ? 'complete' : $status))->when($filters['priority'] ?? null, fn ($q, string $priority) => $q->where('priority', $priority))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('name', 'like', "%{$search}%")->orWhere('contact', 'like', "%{$search}%")))->orderByDesc('due_date'),
+            'arrears' => DB::table('arrears_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn ($q, string $region) => $q->whereIn('agency_id', Agency::query()->whereHas('region', fn (Builder $r) => $r->where('name', $region))->select('id')))->when($filters['driver_id'] ?? null, fn ($q, int $id) => $q->where('driver_id', $id))->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status === 'completed' ? 'complete' : $status))->when($filters['assignment'] ?? null, function (QueryBuilder $q, string $assignment): void {
+                if ($assignment === 'unassigned') {
+                    $q->whereNull('assigned_to_user_id');
+
+                    return;
+                }
+
+                $q->whereNotNull('assigned_to_user_id');
+            })->when(($filters['follow_up'] ?? null) === 'due', fn (QueryBuilder $q) => $q->where('status', 'assigned')->whereNotNull('assigned_to_user_id')->whereNotNull('next_contact')->whereDate('next_contact', '<=', now('Africa/Dar_es_Salaam')->toDateString()))->when($filters['priority'] ?? null, fn ($q, string $priority) => $q->where('priority', $priority))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('name', 'like', "%{$search}%")->orWhere('contact', 'like', "%{$search}%")))->orderByDesc('due_date'),
             'clearance' => DB::table('clearance_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn ($q, string $region) => $q->whereIn('agency_id', Agency::query()->whereHas('region', fn (Builder $r) => $r->where('name', $region))->select('id')))->when($filters['driver_id'] ?? null, fn ($q, int $id) => $q->where('driver_id', $id))->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('code', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")->orWhere('certificate', 'like', "%{$search}%")))->orderByDesc('date'),
             'contracts' => DB::table('agent_contracts')->where('organisation_id', $context['organisation_id'])->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status))->when($filters['region'] ?? null, fn ($q, string $region) => $q->whereIn('application_id', Application::query()->where('organisation_id', $context['organisation_id'])->where('type', 'agent')->where('details->region', $region)->select('id')))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('code', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")->orWhere('version', 'like', "%{$search}%")))->orderByDesc('date'),
             'handovers' => DB::table('handover_records')->where('organisation_id', $context['organisation_id'])->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn ($q, string $region) => $q->whereIn('agency_id', Agency::query()->whereHas('region', fn (Builder $r) => $r->where('name', $region))->select('id')))->when($filters['status'] ?? null, fn ($q, string $status) => $q->where('status', $status))->when($filters['condition'] ?? null, fn ($q, string $condition) => $q->where('condition', $condition))->when($filters['search'] ?? null, fn ($q, string $search) => $q->where(fn ($s) => $s->where('code', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")->orWhere('charger', 'like', "%{$search}%")))->orderByDesc('date'),
@@ -160,7 +170,15 @@ class AgencyOperationsController extends Controller
             })->when($filters['search'] ?? null, fn (Builder $q, string $search) => $q->whereHas('lease', fn (Builder $l) => $l->where('lease_number', 'like', "%{$search}%")))->orderBy('due_date'),
             default => Payment::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->when($filters['region'] ?? null, fn (Builder $q, string $region) => $q->where(function (Builder $regionQuery) use ($region): void {
                 $regionQuery->whereHas('lease.agency.region', fn (Builder $r) => $r->where('name', $region))->orWhereHas('invoice.salesOrder.agency.region', fn (Builder $r) => $r->where('name', $region));
-            }))->with(['lease:id,lease_number', 'invoice:id,invoice_number', 'driver.user:id,name,phone'])->when($filters['driver_id'] ?? null, fn (Builder $q, int $id) => $q->where('driver_id', $id))->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status))->when($filters['channel'] ?? null, fn (Builder $q, string $channel) => $q->where('payment_method', $channel))->when($filters['search'] ?? null, fn (Builder $q, string $search) => $q->where('reference', 'like', "%{$search}%"))->latest('id'),
+            }))->with(['lease:id,lease_number', 'invoice:id,invoice_number', 'driver.user:id,name,phone'])->when($filters['driver_id'] ?? null, fn (Builder $q, int $id) => $q->where('driver_id', $id))->when($filters['status'] ?? null, function (Builder $q, string $status): void {
+                if ($status === 'awaiting_review') {
+                    $q->where('status', 'received');
+
+                    return;
+                }
+
+                $q->where('status', $status);
+            })->when($filters['channel'] ?? null, fn (Builder $q, string $channel) => $q->where('payment_method', $channel))->when($filters['search'] ?? null, fn (Builder $q, string $search) => $q->where('reference', 'like', "%{$search}%"))->latest('id'),
         };
         if (isset($filters['date_from'])) {
             $column = match ($module) {

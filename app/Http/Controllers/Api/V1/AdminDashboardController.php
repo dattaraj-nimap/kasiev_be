@@ -14,6 +14,8 @@ use App\Models\SupportRequest;
 use App\Models\Vehicle;
 use App\Models\VehicleQuotation;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -95,7 +97,7 @@ class AdminDashboardController extends Controller
             ])
             ->map(fn ($row): array => [
                 'id' => $row->id,
-                'code' => $row->code ?: ('SUP-' . $row->id),
+                'code' => $row->code ?: ('SUP-'.$row->id),
                 'name' => $row->name ?: '—',
                 'agency' => $row->agency_name ?: '—',
                 'priority' => $row->priority ?: 'normal',
@@ -157,6 +159,38 @@ class AdminDashboardController extends Controller
             ->whereHas('lease', fn ($query) => $query
                 ->where('organisation_id', $orgId)
                 ->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId)));
+        $agentDashboard = $agencyId === null ? null : $this->buildAgentDashboardData($orgId, $agencyId, $now);
+        $agentAdminQueue = $agencyId === null ? null : [
+            'payments_awaiting_review' => Payment::query()
+                ->where('organisation_id', $orgId)
+                ->where('agency_id', $agencyId)
+                ->where('status', 'received')
+                ->count(),
+            'overdue_installments' => (clone $dueInstallments)->whereDate('due_date', '<', $today)->count(),
+            'unassigned_arrears' => DB::table('arrears_records')
+                ->where('organisation_id', $orgId)
+                ->where('agency_id', $agencyId)
+                ->where('status', 'open')
+                ->whereNull('assigned_to_user_id')
+                ->count(),
+            'collector_follow_ups_due' => DB::table('arrears_records')
+                ->where('organisation_id', $orgId)
+                ->where('agency_id', $agencyId)
+                ->where('status', 'assigned')
+                ->whereNotNull('assigned_to_user_id')
+                ->whereNotNull('next_contact')
+                ->whereDate('next_contact', '<=', $today)
+                ->count(),
+            'open_support_items' => DB::table('support_tickets')
+                ->where('organisation_id', $orgId)
+                ->where('agency_id', $agencyId)
+                ->where('status', 'open')
+                ->count() + SupportRequest::query()
+                ->where('organisation_id', $orgId)
+                ->where('agency_id', $agencyId)
+                ->where('status', 'open')
+                ->count(),
+        ];
 
         $activity = $includeAuditActivity
             ? DB::table('audit_events')
@@ -212,12 +246,12 @@ class AdminDashboardController extends Controller
             ->get()
             ->map(function (Lease $lease): array {
                 $vehicleLabel = $lease->vehicle
-                    ? trim(($lease->vehicle->registration_number ?: '') . ($lease->vehicle->model ? ' · ' . $lease->vehicle->model : ''))
+                    ? trim(($lease->vehicle->registration_number ?: '').($lease->vehicle->model ? ' · '.$lease->vehicle->model : ''))
                     : '—';
 
                 return [
                     'id' => $lease->id,
-                    'lease_number' => $lease->lease_number ?: ('LEASE-' . $lease->id),
+                    'lease_number' => $lease->lease_number ?: ('LEASE-'.$lease->id),
                     'driver' => $lease->driver?->user?->name ?: ($lease->driver?->driver_number ?: '—'),
                     'agency' => $lease->agency?->name ?: '—',
                     'vehicle' => $vehicleLabel ?: '—',
@@ -290,6 +324,8 @@ class AdminDashboardController extends Controller
                 ->when($agencyId, fn ($q) => $q->where('agency_id', $agencyId))
                 ->where('status', 'open')
                 ->count(),
+            'agent_dashboard' => $agentDashboard,
+            'agent_admin_queue' => $agentAdminQueue,
             'monthly_trend' => $monthlyTrend,
             'recent_leases' => $recentLeases,
             'recent_activity' => $activity->map(fn ($event): array => [
@@ -302,6 +338,224 @@ class AdminDashboardController extends Controller
                 'agency' => $event->agency_id ? ['id' => $event->agency_id, 'name' => $event->agency_name] : null,
                 'created_at' => $event->created_at,
             ]),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildAgentDashboardData(int $organisationId, int $agencyId, CarbonImmutable $now): array
+    {
+        $today = $now->toDateString();
+        $nextSevenDays = $now->addDays(7)->toDateString();
+        $driverName = "COALESCE(users.name, drivers.driver_number, 'Driver')";
+
+        $overdueDrivers = DB::table('installments')
+            ->join('leases', 'leases.id', '=', 'installments.lease_id')
+            ->join('drivers', 'drivers.id', '=', 'leases.driver_id')
+            ->leftJoin('users', 'users.id', '=', 'drivers.user_id')
+            ->where('leases.organisation_id', $organisationId)
+            ->where('leases.agency_id', $agencyId)
+            ->whereDate('installments.due_date', '<', $today)
+            ->where(function (QueryBuilder $query): void {
+                $query->where('installments.status', 'due')
+                    ->orWhere(function (QueryBuilder $paidLate): void {
+                        $paidLate->where('installments.status', 'paid')
+                            ->whereNotNull('installments.paid_at')
+                            ->whereRaw('DATE(installments.paid_at) > installments.due_date');
+                    });
+            })
+            ->groupBy('drivers.id', 'drivers.driver_number', 'users.name')
+            ->orderByDesc('overdue_count')
+            ->orderByDesc('overdue_amount')
+            ->limit(5)
+            ->get([
+                'drivers.id as driver_id',
+                DB::raw($driverName.' as driver_name'),
+                DB::raw('COUNT(installments.id) as overdue_count'),
+                DB::raw("SUM(CASE WHEN installments.status = 'due' THEN installments.amount ELSE 0 END) as overdue_amount"),
+                DB::raw('MIN(installments.due_date) as oldest_due_date'),
+            ])
+            ->map(fn (object $row): array => [
+                'driver_id' => (int) $row->driver_id,
+                'driver_name' => $row->driver_name,
+                'overdue_count' => (int) $row->overdue_count,
+                'overdue_amount' => number_format((float) $row->overdue_amount, 2, '.', ''),
+                'oldest_due_date' => $row->oldest_due_date,
+            ])
+            ->values();
+
+        $onTimeExpression = 'SUM(CASE WHEN DATE(installments.paid_at) <= installments.due_date THEN 1 ELSE 0 END)';
+        $onTimeDrivers = DB::table('installments')
+            ->join('leases', 'leases.id', '=', 'installments.lease_id')
+            ->join('drivers', 'drivers.id', '=', 'leases.driver_id')
+            ->leftJoin('users', 'users.id', '=', 'drivers.user_id')
+            ->where('leases.organisation_id', $organisationId)
+            ->where('leases.agency_id', $agencyId)
+            ->where('installments.status', 'paid')
+            ->whereNotNull('installments.paid_at')
+            ->whereDate('installments.due_date', '<=', $today)
+            ->groupBy('drivers.id', 'drivers.driver_number', 'users.name')
+            ->havingRaw('COUNT(installments.id) >= 3')
+            ->havingRaw('COUNT(installments.id) = '.$onTimeExpression)
+            ->orderByDesc('paid_count')
+            ->limit(5)
+            ->get([
+                'drivers.id as driver_id',
+                DB::raw($driverName.' as driver_name'),
+                DB::raw('COUNT(installments.id) as paid_count'),
+                DB::raw($onTimeExpression.' as on_time_count'),
+            ])
+            ->map(fn (object $row): array => [
+                'driver_id' => (int) $row->driver_id,
+                'driver_name' => $row->driver_name,
+                'paid_count' => (int) $row->paid_count,
+                'on_time_count' => (int) $row->on_time_count,
+                'on_time_percentage' => 100,
+            ])
+            ->values();
+
+        $dueSoon = DB::table('installments')
+            ->join('leases', 'leases.id', '=', 'installments.lease_id')
+            ->join('drivers', 'drivers.id', '=', 'leases.driver_id')
+            ->leftJoin('users', 'users.id', '=', 'drivers.user_id')
+            ->where('leases.organisation_id', $organisationId)
+            ->where('leases.agency_id', $agencyId)
+            ->where('installments.status', 'due')
+            ->whereBetween('installments.due_date', [$today, $nextSevenDays])
+            ->orderBy('installments.due_date')
+            ->orderBy('installments.installment_number')
+            ->limit(5)
+            ->get([
+                'installments.id',
+                'installments.installment_number',
+                'installments.due_date',
+                'installments.amount',
+                'drivers.id as driver_id',
+                DB::raw($driverName.' as driver_name'),
+            ])
+            ->map(fn (object $row): array => [
+                'id' => (int) $row->id,
+                'installment_number' => (int) $row->installment_number,
+                'driver_id' => (int) $row->driver_id,
+                'driver_name' => $row->driver_name,
+                'due_date' => $row->due_date,
+                'amount' => number_format((float) $row->amount, 2, '.', ''),
+            ])
+            ->values();
+
+        $awaitingReview = Payment::query()
+            ->with('driver.user:id,name')
+            ->where('organisation_id', $organisationId)
+            ->where('agency_id', $agencyId)
+            ->where('status', 'received');
+        $pendingPayments = Payment::query()
+            ->with('driver.user:id,name')
+            ->where('organisation_id', $organisationId)
+            ->where('agency_id', $agencyId)
+            ->where('status', 'pending');
+        $paymentRows = fn (Builder $query, string $dateField, string $sort): array => $query
+            ->orderBy($dateField, $sort)
+            ->limit(5)
+            ->get()
+            ->map(fn (Payment $payment): array => [
+                'id' => (int) $payment->getKey(),
+                'driver_name' => $payment->driver?->user?->name ?: 'Driver',
+                'amount' => number_format((float) $payment->amount, 2, '.', ''),
+                'reference' => $payment->reference ?: ('PAY-'.$payment->getKey()),
+                'date' => ($payment->{$dateField} ?? $payment->submitted_at)?->toISOString(),
+            ])
+            ->all();
+
+        $confirmedToday = Payment::query()
+            ->with('driver.user:id,name')
+            ->where('organisation_id', $organisationId)
+            ->where('agency_id', $agencyId)
+            ->where('status', 'paid')
+            ->whereNotNull('reviewed_at')
+            ->whereBetween('reviewed_at', [$now->startOfDay()->utc(), $now->endOfDay()->utc()]);
+        $confirmedTodayItems = $paymentRows(clone $confirmedToday, 'reviewed_at', 'desc');
+        $awaitingReviewItems = $paymentRows(clone $awaitingReview, 'submitted_at', 'asc');
+        $pendingItems = $paymentRows(clone $pendingPayments, 'submitted_at', 'asc');
+
+        $activity = collect();
+        Payment::query()
+            ->with('driver.user:id,name')
+            ->where('organisation_id', $organisationId)
+            ->where('agency_id', $agencyId)
+            ->where('status', 'paid')
+            ->whereNotNull('reviewed_at')
+            ->orderByDesc('reviewed_at')
+            ->limit(5)
+            ->get()
+            ->each(fn (Payment $payment) => $activity->push([
+                'type' => 'payment',
+                'id' => (int) $payment->getKey(),
+                'label' => 'Payment confirmed',
+                'detail' => ($payment->driver?->user?->name ?: 'Driver').' · TZS '.number_format((float) $payment->amount, 0),
+                'occurred_at' => $payment->reviewed_at?->toISOString(),
+            ]));
+
+        DB::table('arrears_records')
+            ->join('users', 'users.id', '=', 'arrears_records.assigned_to_user_id')
+            ->where('arrears_records.organisation_id', $organisationId)
+            ->where('arrears_records.agency_id', $agencyId)
+            ->whereNotNull('arrears_records.assigned_to_user_id')
+            ->where('arrears_records.status', 'assigned')
+            ->orderByDesc('arrears_records.updated_at')
+            ->limit(5)
+            ->get(['arrears_records.id', 'arrears_records.name', 'arrears_records.updated_at', 'users.name as collector_name'])
+            ->each(fn (object $record) => $activity->push([
+                'type' => 'arrears',
+                'id' => (int) $record->id,
+                'label' => 'Arrears assigned',
+                'detail' => $record->name.' · '.$record->collector_name,
+                'occurred_at' => CarbonImmutable::parse($record->updated_at)->toISOString(),
+            ]));
+
+        DB::table('support_tickets')
+            ->where('organisation_id', $organisationId)
+            ->where('agency_id', $agencyId)
+            ->orderByDesc('updated_at')
+            ->limit(5)
+            ->get(['id', 'code', 'name', 'status', 'audit', 'updated_at'])
+            ->each(function (object $ticket) use ($activity): void {
+                $audit = json_decode($ticket->audit ?: '[]', true);
+                $lastEvent = is_array($audit) && $audit !== [] ? end($audit) : [];
+                $activity->push([
+                    'type' => 'support',
+                    'id' => (int) $ticket->id,
+                    'label' => 'Support ticket updated',
+                    'detail' => ($ticket->code ?: ('SUP-'.$ticket->id)).' · '.($ticket->name ?: 'Support ticket'),
+                    'occurred_at' => (is_array($lastEvent) ? ($lastEvent['date'] ?? null) : null) ?? CarbonImmutable::parse($ticket->updated_at)->toISOString(),
+                ]);
+            });
+
+        $recentActivity = $activity
+            ->sortByDesc(fn (array $item): int => strtotime($item['occurred_at'] ?? '') ?: 0)
+            ->take(5)
+            ->values();
+
+        return [
+            'overdue_drivers' => $overdueDrivers,
+            'on_time_drivers' => $onTimeDrivers,
+            'awaiting_review' => [
+                'count' => (clone $awaitingReview)->count(),
+                'amount' => number_format((float) (clone $awaitingReview)->sum('amount'), 2, '.', ''),
+                'items' => $awaitingReviewItems,
+            ],
+            'due_soon' => $dueSoon,
+            'recent_activity' => $recentActivity,
+            'confirmed_today' => [
+                'count' => (clone $confirmedToday)->count(),
+                'amount' => number_format((float) (clone $confirmedToday)->sum('amount'), 2, '.', ''),
+                'items' => $confirmedTodayItems,
+            ],
+            'pending_payments' => [
+                'count' => (clone $pendingPayments)->count(),
+                'amount' => number_format((float) (clone $pendingPayments)->sum('amount'), 2, '.', ''),
+                'items' => $pendingItems,
+            ],
         ];
     }
 }
