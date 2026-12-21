@@ -13,6 +13,7 @@ class WorkspaceMasterController extends Controller
     private const MASTERS = [
         'regions' => 'regions', 'districts' => 'districts', 'support-categories' => 'support_categories',
         'vehicle-manufacturers' => 'vehicle_manufacturers', 'vehicle-models' => 'vehicle_models',
+        'vehicle-categories' => 'vehicle_categories',
     ];
 
     public function index(Request $request, string $master): JsonResponse

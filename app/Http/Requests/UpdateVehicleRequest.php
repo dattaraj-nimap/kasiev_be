@@ -24,7 +24,9 @@ class UpdateVehicleRequest extends FormRequest
             'manufacturer_id' => ['sometimes', 'nullable', 'integer', Rule::exists('vehicle_manufacturers', 'id')->where('active', true)],
             'model_id' => ['sometimes', 'nullable', 'integer', Rule::exists('vehicle_models', 'id')->where('active', true)],
             'model' => ['sometimes', 'required_without:model_id', 'nullable', 'string', 'max:120'],
-            'vin' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'category_id' => ['sometimes', 'nullable', 'integer', Rule::exists('vehicle_categories', 'id')->where('active', true)],
+            'category' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'vin' => ['sometimes', 'nullable', 'string', 'max:80', Rule::unique('vehicles', 'vin')->ignore($this->route('vehicle'))],
             'color' => ['sometimes', 'nullable', 'string', 'max:50'],
             'name' => ['sometimes', 'required', 'string', 'max:150'],
             'year' => ['sometimes', 'nullable', 'integer', 'min:2000', 'max:2035'],
@@ -46,6 +48,14 @@ class UpdateVehicleRequest extends FormRequest
             'gallery' => ['sometimes', 'nullable', 'array', 'max:20'],
             'gallery.*' => ['file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'status' => ['sometimes', 'required', Rule::in(['available', 'maintenance', 'retired'])],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'vin.unique' => 'This Chassis / VIN is already registered to another vehicle.',
         ];
     }
 

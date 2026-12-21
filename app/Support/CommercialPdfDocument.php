@@ -95,20 +95,36 @@ class CommercialPdfDocument
                 . '</tr>';
         }
 
+        $showSpecs = ! empty($p['show_specs']);
         $items = $p['items'] ?? [];
         $itemsHtml = '';
         if ($items === []) {
-            $itemsHtml = '<tr><td colspan="6" style="text-align:center;color:#5b6d82;padding:10px;">No line items added.</td></tr>';
+            $colspan = $showSpecs ? 10 : 5;
+            $itemsHtml = '<tr><td colspan="' . $colspan . '" style="text-align:center;color:#5b6d82;padding:10px;">No line items added.</td></tr>';
         } else {
             foreach ($items as $idx => $it) {
-                $itemsHtml .= '<tr>'
-                    . '<td style="text-align:center;">' . ($idx + 1) . '</td>'
-                    . '<td><strong>' . $esc($it['name'] ?: $it['model']) . '</strong></td>'
-                    . '<td>' . $esc($it['model'] ?: '-') . '</td>'
-                    . '<td style="text-align:right;">' . (int) $it['quantity'] . '</td>'
-                    . '<td style="text-align:right;">' . $money($it['unit_price']) . '</td>'
-                    . '<td style="text-align:right;"><strong>' . $money($it['line_total']) . '</strong></td>'
-                    . '</tr>';
+                if ($showSpecs) {
+                    $itemsHtml .= '<tr>'
+                        . '<td style="text-align:center;">' . ($idx + 1) . '</td>'
+                        . '<td><strong>' . $esc($it['name'] ?: $it['model']) . '</strong></td>'
+                        . '<td>' . $esc($it['model'] ?: '-') . '</td>'
+                        . '<td>' . $esc($it['category'] ?: '-') . '</td>'
+                        . '<td>' . $esc($it['vin'] ?: '-') . '</td>'
+                        . '<td>' . $esc($it['registration_number'] ?: '-') . '</td>'
+                        . '<td>' . $esc($it['color'] ?: '-') . '</td>'
+                        . '<td>' . $esc($it['battery_serial'] ?: '-') . '</td>'
+                        . '<td style="text-align:right;">' . $money($it['unit_price']) . '</td>'
+                        . '<td style="text-align:right;"><strong>' . $money($it['line_total']) . '</strong></td>'
+                        . '</tr>';
+                } else {
+                    $itemsHtml .= '<tr>'
+                        . '<td style="text-align:center;">' . ($idx + 1) . '</td>'
+                        . '<td><strong>' . $esc($it['name'] ?: $it['model']) . '</strong></td>'
+                        . '<td>' . $esc($it['model'] ?: '-') . '</td>'
+                        . '<td style="text-align:right;">' . $money($it['unit_price']) . '</td>'
+                        . '<td style="text-align:right;"><strong>' . $money($it['line_total']) . '</strong></td>'
+                        . '</tr>';
+                }
             }
         }
 
@@ -178,14 +194,26 @@ class CommercialPdfDocument
             . '</td></tr></table>'
             . '<div class="meta-box"><div class="doc-title">' . $esc($docTitle) . '</div>'
             . '<table class="meta-tbl">' . $metaRowsHtml . '</table></div>'
-            . '<table class="items-tbl"><thead><tr>'
-            . '<th style="width:32px;text-align:center;">Sr.</th>'
-            . '<th>Item / Description</th>'
-            . '<th style="width:120px;">Model</th>'
-            . '<th style="text-align:right;width:48px;">Qty</th>'
-            . '<th style="text-align:right;width:96px;">Unit Price (TZS)</th>'
-            . '<th style="text-align:right;width:104px;">Amount (TZS)</th>'
-            . '</tr></thead><tbody>' . $itemsHtml . '</tbody></table>'
+            . ($showSpecs
+                ? '<table class="items-tbl" style="font-size:8.5px;"><thead><tr>'
+                    . '<th style="width:24px;text-align:center;">Sr.</th>'
+                    . '<th>Vehicle</th>'
+                    . '<th>Model</th>'
+                    . '<th>Category</th>'
+                    . '<th>Chassis / VIN</th>'
+                    . '<th>Plate No</th>'
+                    . '<th>Color</th>'
+                    . '<th>Battery Serial</th>'
+                    . '<th style="text-align:right;">Unit Price</th>'
+                    . '<th style="text-align:right;">Amount</th>'
+                    . '</tr></thead><tbody>' . $itemsHtml . '</tbody></table>'
+                : '<table class="items-tbl"><thead><tr>'
+                    . '<th style="width:32px;text-align:center;">Sr.</th>'
+                    . '<th>Item / Description</th>'
+                    . '<th style="width:140px;">Model</th>'
+                    . '<th style="text-align:right;width:110px;">Unit Price (TZS)</th>'
+                    . '<th style="text-align:right;width:115px;">Amount (TZS)</th>'
+                    . '</tr></thead><tbody>' . $itemsHtml . '</tbody></table>')
             . '<table class="tot-tbl">'
             . '<tr><td class="tot-lbl">SUBTOTAL (TZS)</td><td class="tot-val">' . $money($subtotal) . '</td></tr>'
             . '<tr><td class="tot-lbl">DISCOUNT (TZS)</td><td class="tot-val">- ' . $money($discount) . '</td></tr>'
