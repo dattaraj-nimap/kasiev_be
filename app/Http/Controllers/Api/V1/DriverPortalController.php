@@ -112,10 +112,11 @@ class DriverPortalController extends Controller
                 'paid_amount' => $installment->paid_amount,
                 'amount_remaining' => number_format(max(0, (float) $installment->amount - (float) $installment->paid_amount), 2, '.', ''),
                 'can_pay' => $firstDue && (int) $installment->getKey() === (int) $firstDue->getKey(),
-                'status' => $installment->status === 'due'
-                    && $installment->due_date->toDateString() < $today
-                    ? 'missed'
-                    : $installment->status,
+                'status' => (float) $installment->paid_amount >= (float) $installment->amount
+                    ? 'paid'
+                    : ($installment->status === 'due' && $installment->due_date->toDateString() < $today
+                        ? 'missed'
+                        : $installment->status),
                 'paid_at' => $installment->paid_at?->toISOString(),
             ]),
             'due_balance' => number_format((float) $dueBalance, 2, '.', ''),

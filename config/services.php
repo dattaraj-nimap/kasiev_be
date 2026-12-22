@@ -5,6 +5,10 @@ $pesapalSettings = is_file($pesapalSettingsPath) ? require $pesapalSettingsPath 
 $pesapalSettings = is_array($pesapalSettings) && is_array($pesapalSettings['pesapal'] ?? null)
     ? $pesapalSettings['pesapal']
     : [];
+$clickpesaSettings = is_file($pesapalSettingsPath) ? require $pesapalSettingsPath : [];
+$clickpesaSettings = is_array($clickpesaSettings) && is_array($clickpesaSettings['clickpesa'] ?? null)
+    ? $clickpesaSettings['clickpesa']
+    : [];
 
 return [
 
@@ -16,10 +20,15 @@ return [
         'ipn_id' => $pesapalSettings['ipn_id'] ?? null,
     ],
 
+    'clickpesa' => [
+        'base_url' => $clickpesaSettings['base_url'] ?? 'https://api.clickpesa.com/third-parties',
+        'public_base_url' => $clickpesaSettings['public_base_url'] ?? null,
+        'agencies' => $clickpesaSettings['agencies'] ?? [],
+    ],
+
     'kasiev' => [
-        'frontend_url' => env('APP_ENV') === 'local'
-            ? 'http://localhost/kasiev/frontend'
-            : 'https://kasiev.freehosting.dev/frontend',
+        'frontend_url' => 'https://kasiev.freehosting.dev/frontend',
+        'local_frontend_url' => 'http://localhost/kasiev/frontend',
     ],
 
     /*

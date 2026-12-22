@@ -21,11 +21,11 @@ use App\Http\Controllers\Api\V1\AgencyWorkspaceController;
 use App\Http\Controllers\Api\V1\AgentApplicationController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\DriverApplicationController;
+use App\Http\Controllers\Api\V1\DriverOnlinePaymentController;
 use App\Http\Controllers\Api\V1\DriverPortalController;
 use App\Http\Controllers\Api\V1\LanguageController;
 use App\Http\Controllers\Api\V1\ModuleController;
 use App\Http\Controllers\Api\V1\OrganisationController;
-use App\Http\Controllers\Api\V1\PesapalPaymentController;
 use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\WorkspaceMasterController;
 use App\Http\Controllers\Api\V1\WorkspaceUserController;
@@ -33,7 +33,11 @@ use App\Http\Controllers\Api\V1\WorkspaceUserInvitationController;
 use Illuminate\Support\Facades\Route;
 
 // Accept callback URLs created before the Pesapal public base URL was corrected.
-Route::get('pesapal/ipn/api/v1/pesapal/callback', [PesapalPaymentController::class, 'callback']);
+Route::get('pesapal/ipn/api/v1/pesapal/callback', [DriverOnlinePaymentController::class, 'callback']);
+Route::post('v1/clickpesa/callback', [DriverOnlinePaymentController::class, 'clickPesaCallback'])
+    ->name('api.v1.clickpesa.callback');
+Route::get('v1/clickpesa/return', [DriverOnlinePaymentController::class, 'clickPesaReturn'])
+    ->name('api.v1.clickpesa.return');
 
 Route::prefix('v1')->group(function (): void {
     Route::get('languages', [LanguageController::class, 'publicLanguages']);
@@ -54,11 +58,11 @@ Route::prefix('v1')->group(function (): void {
     Route::post('staff-enrollments/claim', [WorkspaceUserInvitationController::class, 'claim'])->middleware('throttle:6,1');
     Route::get('driver-registration/agencies', [AgencyController::class, 'driverRegistrationOptions']);
 
-    Route::get('pesapal/callback', [PesapalPaymentController::class, 'callback'])
+    Route::get('pesapal/callback', [DriverOnlinePaymentController::class, 'callback'])
         ->name('api.v1.pesapal.callback');
-    Route::get('pesapal/cancel', [PesapalPaymentController::class, 'cancel'])
+    Route::get('pesapal/cancel', [DriverOnlinePaymentController::class, 'cancel'])
         ->name('api.v1.pesapal.cancel');
-    Route::match(['get', 'post'], 'pesapal/ipn', [PesapalPaymentController::class, 'ipn'])
+    Route::match(['get', 'post'], 'pesapal/ipn', [DriverOnlinePaymentController::class, 'ipn'])
         ->name('api.v1.pesapal.ipn');
 
     Route::middleware('auth:sanctum')->group(function (): void {
@@ -147,9 +151,12 @@ Route::prefix('v1')->group(function (): void {
             Route::get('installments', [DriverPortalController::class, 'installments'])->middleware('permission:view_own_profile');
             Route::get('payments', [DriverPortalController::class, 'payments'])->middleware('permission:view_own_payment_history');
             Route::post('payments', [DriverPortalController::class, 'submitPayment'])->middleware('permission:submit_own_payment');
-            Route::post('payments/pesapal', [PesapalPaymentController::class, 'initiate'])->middleware('permission:submit_own_payment');
-            Route::get('payments/pesapal/{payment}', [PesapalPaymentController::class, 'status'])->middleware('permission:submit_own_payment');
-            Route::post('payments/pesapal/{payment}/complete', [PesapalPaymentController::class, 'complete'])->middleware('permission:submit_own_payment');
+            Route::post('payments/pesapal', [DriverOnlinePaymentController::class, 'initiate'])->middleware('permission:submit_own_payment');
+            Route::get('payments/pesapal/{payment}', [DriverOnlinePaymentController::class, 'status'])->middleware('permission:submit_own_payment');
+            Route::post('payments/pesapal/{payment}/complete', [DriverOnlinePaymentController::class, 'complete'])->middleware('permission:submit_own_payment');
+            Route::post('payments/online', [DriverOnlinePaymentController::class, 'initiate'])->middleware('permission:submit_own_payment');
+            Route::get('payments/online/{payment}', [DriverOnlinePaymentController::class, 'status'])->middleware('permission:submit_own_payment');
+            Route::post('payments/online/{payment}/complete', [DriverOnlinePaymentController::class, 'complete'])->middleware('permission:submit_own_payment');
             Route::get('alerts', [DriverPortalController::class, 'alerts'])->middleware('permission:view_own_profile');
             Route::get('support-categories', [DriverPortalController::class, 'supportCategories'])->middleware('permission:view_own_profile');
             Route::get('support-requests', [DriverPortalController::class, 'supportRequests'])->middleware('permission:view_own_profile');
@@ -219,6 +226,12 @@ Route::prefix('v1')->group(function (): void {
         Route::post('agency/payments/{payment}/reject', [AgencyDriverOperationsController::class, 'rejectPayment'])
             ->middleware('permission:manage_collections');
         Route::post('agency/drivers/{driver}/payments/record', [AgencyDriverOperationsController::class, 'recordCollectedPayment'])
+            ->middleware('permission:manage_collections');
+        Route::post('agency/drivers/{driver}/payments/online', [DriverOnlinePaymentController::class, 'initiateForAgency'])
+            ->middleware('permission:manage_collections');
+        Route::get('agency/payments/online/{payment}', [DriverOnlinePaymentController::class, 'status'])
+            ->middleware('permission:manage_collections');
+        Route::post('agency/payments/online/{payment}/complete', [DriverOnlinePaymentController::class, 'complete'])
             ->middleware('permission:manage_collections');
         Route::get('agency/driver-support-requests', [AgencyDriverOperationsController::class, 'supportRequests'])
             ->middleware('permission:manage_drivers')
