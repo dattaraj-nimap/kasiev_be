@@ -4,8 +4,8 @@ use App\Http\Controllers\Api\V1\AccessControlController;
 use App\Http\Controllers\Api\V1\AdminAgencyManagementController;
 use App\Http\Controllers\Api\V1\AdminAuditController;
 use App\Http\Controllers\Api\V1\AdminDashboardController;
-use App\Http\Controllers\Api\V1\AdminNotificationSettingController;
 use App\Http\Controllers\Api\V1\AdminInvoiceController;
+use App\Http\Controllers\Api\V1\AdminNotificationSettingController;
 use App\Http\Controllers\Api\V1\AdminReportsController;
 use App\Http\Controllers\Api\V1\AdminVehicleController;
 use App\Http\Controllers\Api\V1\AdminVehicleQuotationController;
@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\V1\PesapalPaymentController;
 use App\Http\Controllers\Api\V1\RegionController;
 use App\Http\Controllers\Api\V1\WorkspaceMasterController;
 use App\Http\Controllers\Api\V1\WorkspaceUserController;
+use App\Http\Controllers\Api\V1\WorkspaceUserInvitationController;
 use Illuminate\Support\Facades\Route;
 
 // Accept callback URLs created before the Pesapal public base URL was corrected.
@@ -49,6 +50,8 @@ Route::prefix('v1')->group(function (): void {
         ->middleware('throttle:6,1');
     Route::post('driver-enrollments/claim', [DriverApplicationController::class, 'claim'])
         ->middleware('throttle:6,1');
+    Route::get('staff-enrollments/{code}', [WorkspaceUserInvitationController::class, 'show'])->middleware('throttle:10,1');
+    Route::post('staff-enrollments/claim', [WorkspaceUserInvitationController::class, 'claim'])->middleware('throttle:6,1');
     Route::get('driver-registration/agencies', [AgencyController::class, 'driverRegistrationOptions']);
 
     Route::get('pesapal/callback', [PesapalPaymentController::class, 'callback'])
@@ -120,6 +123,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('workspace/driver-support-requests/{id}/close', [AgencyOperationsController::class, 'closeDriverSupportRequest'])
             ->whereNumber('id');
         Route::get('workspace/users/options', [WorkspaceUserController::class, 'options']);
+        Route::post('workspace/users/invitations', [WorkspaceUserInvitationController::class, 'store']);
         Route::get('workspace/users', [WorkspaceUserController::class, 'index']);
         Route::post('workspace/users', [WorkspaceUserController::class, 'store']);
         Route::get('workspace/users/{id}/pdf', [WorkspaceUserController::class, 'pdf'])->whereNumber('id');

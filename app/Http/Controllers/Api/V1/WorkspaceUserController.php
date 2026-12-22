@@ -22,6 +22,7 @@ use Illuminate\Validation\Rules\Password;
 class WorkspaceUserController extends Controller
 {
     private const AGENCY_ROLES = ['agent-admin-owner', 'agent-manager', 'collection-agent', 'driver'];
+
     private const EXCLUDED_SUPERADMIN_ADD_ROLES = ['superadmin', 'driver', 'agent-admin-owner', 'agent-manager', 'collection-agent'];
 
     public function options(Request $request): JsonResponse
@@ -38,6 +39,7 @@ class WorkspaceUserController extends Controller
             'roles' => $rolesQuery->get(['id', 'slug', 'name']),
             'regions' => Region::query()->where('active', true)->orderBy('name')->get(['id', 'name']),
             'agencies' => $context['superadmin'] ? Agency::query()->where('organisation_id', $context['organisation_id'])->where('status', 'active')->orderBy('name')->get(['id', 'name', 'region_id']) : [],
+            'superadmin' => $context['superadmin'],
         ]]);
     }
 
@@ -89,10 +91,11 @@ class WorkspaceUserController extends Controller
         $membership = DB::transaction(function () use ($request, $context, $values, $role, $agency, $region): Membership {
             $user = User::query()->create([
                 'name' => $values['name'], 'email' => mb_strtolower($values['email']), 'phone' => $values['contact'] ?? null,
-                'password' => Hash::make($values['password']), 'status' => 'draft', 'preferred_locale' => $this->locale($values['preferredLanguage'] ?? 'English'),
+                'password' => Hash::make($values['password']), 'status' => 'draft', 'preferred_locale' => $this->locale(($values['preferredLanguages'][0] ?? 'English')),
+                'preferred_locales' => array_values(array_unique(array_map(fn (string $language): string => $this->locale($language), $values['preferredLanguages'] ?? [$values['preferredLanguage'] ?? 'English']))),
                 'first_name' => $values['firstName'] ?? null, 'last_name' => $values['lastName'] ?? null, 'employee_id' => $values['employeeId'] ?? null,
                 'organization' => $values['organization'] ?? null, 'department' => $values['department'] ?? null, 'job_title' => $values['jobTitle'] ?? null,
-                'branch' => $values['branch'] ?? null, 'manager' => $values['manager'] ?? null, 'timezone' => $values['timezone'] ?? null,
+                'branch' => $values['branch'] ?? null, 'manager' => $values['manager'] ?? null, 'timezone' => $values['timezone'] ?: 'Africa/Dar_es_Salaam',
                 'region_id' => $region->id, 'mfa_status' => $values['mfa'] ?? 'Pending', 'account_locked' => ($values['locked'] ?? 'No') === 'Yes',
                 'last_login_at' => isset($values['lastLogin']) ? $values['lastLogin'].' 00:00:00' : null, 'start_date' => $values['startDate'] ?? null, 'notes' => $values['notes'] ?? null,
             ]);
@@ -129,7 +132,7 @@ class WorkspaceUserController extends Controller
         $region = isset($values['region']) ? Region::query()->where('name', $values['region'])->where('active', true)->firstOrFail() : null;
 
         DB::transaction(function () use ($request, $context, $membership, $values, $role, $region): void {
-            $map = ['contact' => 'phone', 'firstName' => 'first_name', 'lastName' => 'last_name', 'employeeId' => 'employee_id', 'organization' => 'organization', 'department' => 'department', 'jobTitle' => 'job_title', 'branch' => 'branch', 'manager' => 'manager', 'timezone' => 'timezone', 'mfa' => 'mfa_status', 'startDate' => 'start_date', 'notes' => 'notes'];
+            $map = ['contact' => 'phone', 'lastName' => 'last_name', 'employeeId' => 'employee_id', 'organization' => 'organization', 'department' => 'department', 'jobTitle' => 'job_title', 'branch' => 'branch', 'manager' => 'manager', 'timezone' => 'timezone', 'notes' => 'notes'];
             $changes = [];
             foreach (['name', 'email'] as $field) {
                 if (array_key_exists($field, $values)) {
@@ -147,11 +150,10 @@ class WorkspaceUserController extends Controller
             if (array_key_exists('locked', $values)) {
                 $changes['account_locked'] = $values['locked'] === 'Yes';
             }
-            if (array_key_exists('lastLogin', $values)) {
-                $changes['last_login_at'] = $values['lastLogin'] ? $values['lastLogin'].' 00:00:00' : null;
-            }
-            if (array_key_exists('preferredLanguage', $values)) {
-                $changes['preferred_locale'] = $this->locale($values['preferredLanguage']);
+            if (array_key_exists('preferredLanguages', $values)) {
+                $locales = array_values(array_unique(array_map(fn (string $language): string => $this->locale($language), $values['preferredLanguages'])));
+                $changes['preferred_locales'] = $locales;
+                $changes['preferred_locale'] = $locales[0] ?? 'sw';
             }
             $membership->user->update($changes);
             if ($role) {
@@ -230,12 +232,14 @@ class WorkspaceUserController extends Controller
             'email' => [$creating ? 'required' : 'sometimes', 'email', 'max:255', Rule::unique('users', 'email')->ignore($userId)],
             'role' => [$creating ? 'required' : 'sometimes', Rule::in($roles)],
             'region' => [$creating ? 'required' : 'sometimes', 'string', 'max:150', Rule::exists('regions', 'name')->where('active', true)],
-            'contact' => ['sometimes', 'nullable', 'string', 'max:30'], 'firstName' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'contact' => ['sometimes', 'nullable', 'string', 'max:30'],
             'lastName' => ['sometimes', 'nullable', 'string', 'max:150'], 'employeeId' => ['sometimes', 'nullable', 'string', 'max:150'],
             'organization' => ['sometimes', 'nullable', 'string', 'max:150'], 'department' => ['sometimes', 'nullable', 'string', 'max:150'],
             'jobTitle' => ['sometimes', 'nullable', 'string', 'max:150'], 'branch' => ['sometimes', 'nullable', 'string', 'max:150'],
             'manager' => ['sometimes', 'nullable', 'string', 'max:150'], 'timezone' => ['sometimes', 'nullable', 'string', 'max:150'],
-            'preferredLanguage' => ['sometimes', Rule::in(['Kiswahili', 'English', 'Français'])], 'mfa' => ['sometimes', Rule::in(['Enrolled', 'Pending'])],
+            'preferredLanguages' => [$creating ? 'required' : 'sometimes', 'array', 'min:1'],
+            'preferredLanguages.*' => ['required', Rule::in(['Kiswahili', 'English', 'French'])],
+            'preferredLanguage' => ['sometimes', Rule::in(['Kiswahili', 'English', 'French'])], 'mfa' => ['sometimes', Rule::in(['Enrolled', 'Pending'])],
             'lastLogin' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'locked' => ['sometimes', Rule::in(['No', 'Yes'])],
             'startDate' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'notes' => ['sometimes', 'nullable', 'string', 'max:700'],
         ];
@@ -296,11 +300,12 @@ class WorkspaceUserController extends Controller
         $data = [
             'id' => $user->id, 'membership_id' => $membership->id, 'code' => 'USR-'.str_pad((string) $user->id, 6, '0', STR_PAD_LEFT),
             'name' => $user->name, 'email' => $user->email, 'role' => $role?->slug, 'region' => $user->region?->name,
-            'contact' => $user->phone, 'firstName' => $user->first_name, 'lastName' => $user->last_name, 'employeeId' => $user->employee_id,
+            'contact' => $user->phone, 'lastName' => $user->last_name, 'employeeId' => $user->employee_id,
             'organization' => $user->organization, 'department' => $user->department, 'jobTitle' => $user->job_title, 'branch' => $user->branch,
-            'manager' => $user->manager, 'timezone' => $user->timezone, 'preferredLanguage' => $user->preferred_locale === 'sw' ? 'Kiswahili' : ($user->preferred_locale === 'fr' ? 'Français' : 'English'),
-            'mfa' => $user->mfa_status, 'lastLogin' => $user->last_login_at?->toDateString(), 'locked' => $user->account_locked ? 'Yes' : 'No',
-            'startDate' => $user->start_date?->toDateString(), 'status' => $user->status, 'notes' => $user->notes,
+            'manager' => $user->manager, 'timezone' => $user->timezone ?: 'Africa/Dar_es_Salaam',
+            'preferredLanguages' => array_map(fn (string $locale): string => $this->language($locale), $user->preferred_locales ?: [$user->preferred_locale ?: 'en']),
+            'preferredLanguage' => $this->language($user->preferred_locale ?: 'en'), 'locked' => $user->account_locked ? 'Yes' : 'No',
+            'status' => $user->status, 'notes' => $user->notes,
             'agency_id' => $membership->agency_id, 'agency' => $membership->agency?->name,
         ];
         if ($includeAudit) {
@@ -313,7 +318,16 @@ class WorkspaceUserController extends Controller
     private function locale(string $language): string
     {
         return match ($language) {
-            'Kiswahili' => 'sw', 'Français' => 'fr', default => 'en',
+            'Kiswahili' => 'sw', 'French' => 'fr', default => 'en',
+        };
+    }
+
+    private function language(string $locale): string
+    {
+        return match ($locale) {
+            'sw' => 'Kiswahili',
+            'fr' => 'French',
+            default => 'English',
         };
     }
 

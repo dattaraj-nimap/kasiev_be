@@ -17,7 +17,9 @@ return [
     ],
 
     'kasiev' => [
-        'frontend_url' => 'https://kasiev.freehosting.dev/frontend',
+        'frontend_url' => env('APP_ENV') === 'local'
+            ? 'http://localhost/kasiev/frontend'
+            : 'https://kasiev.freehosting.dev/frontend',
     ],
 
     /*
