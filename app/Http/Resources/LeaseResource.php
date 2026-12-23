@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Installment;
 use App\Models\Lease;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -29,6 +30,17 @@ class LeaseResource extends JsonResource
             'deposit' => $lease->deposit,
             'daily_installment' => $lease->daily_installment,
             'installment_count' => $lease->installment_count,
+            'installments' => $this->whenLoaded(
+                'installments',
+                fn (): array => $lease->installments->map(fn (Installment $installment): array => [
+                    'id' => $installment->id,
+                    'installment_number' => $installment->installment_number,
+                    'due_date' => $installment->due_date?->toDateString(),
+                    'amount' => $installment->amount,
+                    'status' => $installment->status,
+                    'paid_at' => $installment->paid_at?->toISOString(),
+                ])->values()->all(),
+            ),
             'start_date' => $lease->start_date?->toDateString(),
             'first_due_date' => $lease->first_due_date?->toDateString(),
             'end_date' => $lease->end_date?->toDateString(),

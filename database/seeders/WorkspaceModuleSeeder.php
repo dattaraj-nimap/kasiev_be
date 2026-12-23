@@ -15,7 +15,7 @@ class WorkspaceModuleSeeder extends Seeder
         ['key' => 'agency-payment-history', 'label' => 'Payment History', 'menu' => 'Finance', 'menu_sort_order' => 30, 'sort_order' => 25, 'href' => 'modules/payments/history.php', 'icon' => '◷', 'required_permission' => 'view_agency_payment_history', 'supports_write' => false, 'supports_approve' => false, 'supports_export' => false],
         ['key' => 'agents', 'label' => 'Agent applications', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 10, 'href' => 'modules/agents/list.php', 'icon' => '◎'],
         ['key' => 'vehicles', 'label' => 'Vehicle inventory', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 20, 'href' => 'modules/vehicles/list.php', 'icon' => '◈'],
-        ['key' => 'quotes', 'label' => 'Quotations', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 30, 'href' => 'modules/quotes/list.php', 'icon' => '▤'],
+        ['key' => 'quotes', 'label' => 'Quotations', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 30, 'href' => 'modules/quotes/list.php', 'icon' => '▤', 'required_permission' => 'manage_agency_users'],
         ['key' => 'sales', 'label' => 'Sales orders', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 40, 'href' => 'modules/sales/list.php', 'icon' => '▣'],
         ['key' => 'invoices', 'label' => 'Invoices', 'menu' => 'Commercial', 'menu_sort_order' => 10, 'sort_order' => 50, 'href' => 'modules/invoices/list.php', 'icon' => '◩'],
         ['key' => 'drivers', 'label' => 'Drivers and verification', 'menu' => 'Leasing', 'menu_sort_order' => 20, 'sort_order' => 10, 'href' => 'modules/drivers/list.php', 'icon' => '♙'],
@@ -70,6 +70,9 @@ class WorkspaceModuleSeeder extends Seeder
             WorkspaceModule::query()
                 ->where('key', 'agency-payment-history')
                 ->update(['required_permission' => 'view_agency_payment_history']);
+            WorkspaceModule::query()
+                ->where('key', 'quotes')
+                ->update(['required_permission' => 'manage_agency_users']);
 
             $superadmin = Role::query()->whereNull('organisation_id')->where('slug', 'superadmin')->first();
             if ($superadmin) {

@@ -9,6 +9,7 @@ use App\Http\Requests\UpdateAgencyRequest;
 use App\Http\Requests\UpdateAgencyStatusRequest;
 use App\Http\Resources\AgencyResource;
 use App\Models\Agency;
+use App\Models\Application;
 use App\Models\Membership;
 use App\Models\Organisation;
 use App\Models\User;
@@ -22,6 +23,65 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminAgencyManagementController extends Controller
 {
+    public function audit(Agency $agency): JsonResponse
+    {
+        $this->ensureAgencyBelongsToOrganisation($agency);
+
+        $application = Application::query()
+            ->where('organisation_id', $agency->organisation_id)
+            ->where('agency_id', $agency->getKey())
+            ->where('type', 'agent')
+            ->first(['id', 'review_note']);
+
+        $events = DB::table('audit_events')
+            ->leftJoin('users', 'users.id', '=', 'audit_events.actor_id')
+            ->where('audit_events.organisation_id', $agency->organisation_id)
+            ->where(function ($query) use ($agency, $application): void {
+                $query->where(function ($agencyEvents) use ($agency): void {
+                    $agencyEvents->where('audit_events.subject_type', Agency::class)
+                        ->where('audit_events.subject_id', $agency->getKey());
+                });
+
+                if ($application) {
+                    $query->orWhere(function ($applicationEvents) use ($application): void {
+                        $applicationEvents->where('audit_events.subject_type', Application::class)
+                            ->where('audit_events.subject_id', $application->getKey());
+                    });
+                }
+            })
+            ->orderBy('audit_events.created_at')
+            ->orderBy('audit_events.id')
+            ->get([
+                'audit_events.event',
+                'audit_events.metadata',
+                'audit_events.created_at',
+                'users.name as actor_name',
+            ])
+            ->map(function (object $event) use ($application): array {
+                $metadata = json_decode($event->metadata ?? '{}', true) ?: [];
+                [$action, $before, $after] = match ($event->event) {
+                    'agent_application.submitted' => ['Application submitted', '—', 'In review'],
+                    'agent_application.approved' => ['Application approved', 'In review', 'Approved'],
+                    'agent_application.rejected' => ['Application rejected', 'In review', 'Rejected'],
+                    'agency.status_changed' => ['Agency status changed', $metadata['from'] ?? '—', $metadata['to'] ?? '—'],
+                    'agency.updated' => ['Agency details updated', '—', '—'],
+                    'agency.owner_updated' => ['Agency owner updated', '—', '—'],
+                    default => [$event->event, $metadata['before'] ?? '—', $metadata['after'] ?? '—'],
+                };
+
+                return [
+                    'date' => $event->created_at,
+                    'actor' => $event->actor_name ?: ($event->event === 'agent_application.submitted' ? 'Applicant' : '—'),
+                    'action' => $action,
+                    'before' => $before,
+                    'after' => $after,
+                    'notes' => $metadata['notes'] ?? $metadata['note'] ?? ($event->event === 'agent_application.rejected' ? $application?->review_note : null),
+                ];
+            });
+
+        return response()->json(['data' => $events]);
+    }
+
     public function pdf(Agency $agency): Response
     {
         $this->ensureAgencyBelongsToOrganisation($agency);

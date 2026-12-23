@@ -13,8 +13,7 @@ class DatabaseSeeder extends Seeder
     {
         $this->call(RolesAndPermissionsSeeder::class);
         $this->call(WorkspaceModuleSeeder::class);
-        $this->call(RegionsSeeder::class);
+        $this->call(WorkspaceMasterDataSeeder::class);
         $this->call(OrganisationSeeder::class);
-        $this->call(VehicleCatalogueSeeder::class);
     }
 }

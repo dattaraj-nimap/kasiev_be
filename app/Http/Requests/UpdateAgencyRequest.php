@@ -36,10 +36,18 @@ class UpdateAgencyRequest extends FormRequest
             'business_type' => ['sometimes', 'nullable', 'in:Sole proprietor,Partnership,Company,Other'],
             'registration_authority' => ['sometimes', 'nullable', 'string', 'max:120'],
             'permit_reference' => ['sometimes', 'nullable', 'string', 'max:120'],
-            'permit_expiry' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'permit_expiry' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:'.now('Africa/Dar_es_Salaam')->toDateString()],
             'district' => ['sometimes', 'nullable', 'string', 'max:120'],
             'ward' => ['sometimes', 'nullable', 'string', 'max:120'],
             'attachment' => ['sometimes', 'nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'permit_expiry.after_or_equal' => 'Permit expiry must be today or a future date.',
         ];
     }
 

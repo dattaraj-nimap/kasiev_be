@@ -106,7 +106,7 @@ class AgentApplicationController extends Controller
         $details = $application->details ?? [];
         NotificationDispatcher::send('agent_applied', (int) $organisation->getKey(), [
             'agency_name' => $details['name'] ?? 'Applicant',
-            'application_code' => 'AGT-APP-' . $application->getKey(),
+            'application_code' => 'AGT-APP-'.$application->getKey(),
             'email' => $details['email'] ?? '',
         ]);
 
@@ -121,6 +121,44 @@ class AgentApplicationController extends Controller
         $this->ensureAgentApplicationBelongsToOrganisation($application);
 
         return new AgentApplicationResource($application);
+    }
+
+    public function audit(Application $application): JsonResponse
+    {
+        $this->ensureAgentApplicationBelongsToOrganisation($application);
+
+        $events = DB::table('audit_events')
+            ->leftJoin('users', 'users.id', '=', 'audit_events.actor_id')
+            ->where('audit_events.subject_type', Application::class)
+            ->where('audit_events.subject_id', $application->getKey())
+            ->orderBy('audit_events.created_at')
+            ->orderBy('audit_events.id')
+            ->get([
+                'audit_events.event',
+                'audit_events.metadata',
+                'audit_events.created_at',
+                'users.name as actor_name',
+            ])
+            ->map(function (object $event) use ($application): array {
+                $metadata = json_decode($event->metadata ?? '{}', true) ?: [];
+                $actionDetails = match ($event->event) {
+                    'agent_application.submitted' => ['Application submitted', '—', 'In review'],
+                    'agent_application.approved' => ['Application approved', 'In review', 'Approved'],
+                    'agent_application.rejected' => ['Application rejected', 'In review', 'Rejected'],
+                    default => [$event->event, '—', '—'],
+                };
+
+                return [
+                    'date' => $event->created_at,
+                    'actor' => $event->actor_name ?: 'Applicant',
+                    'action' => $actionDetails[0],
+                    'before' => $actionDetails[1],
+                    'after' => $actionDetails[2],
+                    'notes' => $metadata['notes'] ?? $metadata['note'] ?? ($event->event === 'agent_application.rejected' ? $application->review_note : null),
+                ];
+            });
+
+        return response()->json(['data' => $events]);
     }
 
     public function pdf(Application $application): Response

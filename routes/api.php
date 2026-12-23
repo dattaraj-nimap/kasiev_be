@@ -246,6 +246,8 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('permission:manage_agencies');
         Route::get('agencies/{agency}', [AgencyController::class, 'show'])
             ->middleware('permission:manage_agencies');
+        Route::get('agencies/{agency}/audit', [AdminAgencyManagementController::class, 'audit'])
+            ->middleware('permission:manage_agencies');
         Route::get('agencies/{agency}/pdf', [AdminAgencyManagementController::class, 'pdf'])
             ->middleware('permission:manage_agencies');
         Route::get('agencies/{agency}/attachment', [AdminAgencyManagementController::class, 'attachment'])
@@ -347,6 +349,7 @@ Route::prefix('v1')->group(function (): void {
             ->group(function (): void {
                 Route::get('/', [AgentApplicationController::class, 'index'])->name('index');
                 Route::get('{application}/pdf', [AgentApplicationController::class, 'pdf'])->name('pdf');
+                Route::get('{application}/audit', [AgentApplicationController::class, 'audit'])->name('audit');
                 Route::get('{application}', [AgentApplicationController::class, 'show'])->name('show');
                 Route::get('{application}/attachment', [AgentApplicationController::class, 'attachment'])->name('attachment');
                 Route::post('{application}/approve', [AgentApplicationController::class, 'approve'])->name('approve');

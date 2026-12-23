@@ -78,7 +78,7 @@ class StoreAgentApplicationRequest extends FormRequest
             'business_type' => ['nullable', 'in:Sole proprietor,Partnership,Company,Other'],
             'registration_authority' => ['nullable', 'string', 'max:120'],
             'permit_reference' => ['nullable', 'string', 'max:120'],
-            'permit_expiry' => ['nullable', 'date_format:Y-m-d'],
+            'permit_expiry' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:'.now('Africa/Dar_es_Salaam')->toDateString()],
             'district' => ['nullable', 'string', 'max:120'],
             'ward' => ['nullable', 'string', 'max:120'],
             'password_confirmation' => ['required', 'string'],
@@ -91,6 +91,14 @@ class StoreAgentApplicationRequest extends FormRequest
             'rating' => ['nullable', 'numeric', 'min:1', 'max:5'],
             'notes' => ['nullable', 'string', 'max:700'],
             'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'permit_expiry.after_or_equal' => 'Permit expiry must be today or a future date.',
         ];
     }
 }

@@ -64,6 +64,9 @@ class DriverOnlinePaymentController extends Controller
 
         if ($pendingPayment) {
             abort_if($pendingPayment->status === 'received', 409, 'A confirmed payment for this lease is awaiting agency review.');
+            if ($this->isLocalSimulation($pendingPayment)) {
+                return $this->localSimulationResponse($pendingPayment);
+            }
             if ($pendingPayment->payment_method === 'clickpesa' && ! $pendingPayment->clickpesa_order_reference) {
                 $pendingPayment->update([
                     'status' => 'rejected',
@@ -133,6 +136,10 @@ class DriverOnlinePaymentController extends Controller
             ]);
         });
 
+        if (app()->environment('local') && $provider === 'pesapal') {
+            return $this->completeLocalSimulation($payment);
+        }
+
         if ($provider === 'clickpesa') {
             try {
                 $order = $clickPesa->submitCheckout($payment, $user);
@@ -181,6 +188,15 @@ class DriverOnlinePaymentController extends Controller
         abort_unless($user instanceof User, 401);
         $this->authorizeAgencyDriver($user, $driver);
         abort_unless($driver->user && ($driver->user->email || $driver->user->phone), 422, 'Add an email address or phone number to this driver profile before paying online.');
+
+        $pendingPayment = $driver->payments()
+            ->where('status', 'pending')
+            ->where('payment_method', 'pesapal')
+            ->latest('submitted_at')
+            ->first();
+        if ($pendingPayment && $this->isLocalSimulation($pendingPayment)) {
+            return $this->localSimulationResponse($pendingPayment);
+        }
 
         $lease = $driver->leases()
             ->whereKey((int) $values['lease_id'])
@@ -260,6 +276,10 @@ class DriverOnlinePaymentController extends Controller
                 'frontend_return_url' => $this->frontendUrlForRequest($request),
             ]);
         });
+
+        if (app()->environment('local')) {
+            return $this->completeLocalSimulation($payment);
+        }
 
         try {
             $order = $pesapal->submitOrder($payment, $driver->user);
@@ -442,7 +462,9 @@ class DriverOnlinePaymentController extends Controller
         $this->authorizeDriverPayment($request, $payment);
         abort_unless(in_array($payment->payment_method, ['pesapal', 'clickpesa'], true), 404);
 
-        if ($payment->payment_method === 'clickpesa') {
+        if ($this->isLocalSimulation($payment)) {
+            $status = $this->gatewayStatus($payment);
+        } elseif ($payment->payment_method === 'clickpesa') {
             $status = $clickPesa->paymentStatus($payment);
             abort_unless($this->syncClickPesaStatus($payment, $status), 409, 'ClickPesa returned payment details that do not match this installment.');
             $payment->refresh();
@@ -463,6 +485,7 @@ class DriverOnlinePaymentController extends Controller
                 'payment_status' => $payment->status,
                 'gateway_status' => $this->gatewayStatus($payment),
                 'reference' => $payment->reference,
+                'local_simulation' => $this->isLocalSimulation($payment),
             ],
         ]);
     }
@@ -476,7 +499,9 @@ class DriverOnlinePaymentController extends Controller
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        if ($payment->payment_method === 'clickpesa') {
+        if ($this->isLocalSimulation($payment)) {
+            // Local checkout simulation keeps the payment flow testable without contacting Pesapal.
+        } elseif ($payment->payment_method === 'clickpesa') {
             $providerStatus = $clickPesa->paymentStatus($payment);
             abort_unless($this->syncClickPesaStatus($payment, $providerStatus), 409, 'ClickPesa returned payment details that do not match this installment.');
             $payment->refresh();
@@ -547,9 +572,49 @@ class DriverOnlinePaymentController extends Controller
 
     private function gatewayConfirmed(Payment $payment): bool
     {
+        if ($this->isLocalSimulation($payment)) {
+            return true;
+        }
+
         $expectedStatus = $payment->payment_method === 'clickpesa' ? 'SUCCESS' : 'COMPLETED';
 
         return $this->gatewayStatus($payment) === $expectedStatus;
+    }
+
+    private function isLocalSimulation(Payment $payment): bool
+    {
+        return app()->environment('local')
+            && $payment->payment_method === 'pesapal'
+            && str_starts_with((string) $payment->pesapal_tracking_id, 'LOCAL-TEST-');
+    }
+
+    private function completeLocalSimulation(Payment $payment): JsonResponse
+    {
+        $payment->update([
+            'pesapal_tracking_id' => 'LOCAL-TEST-'.Str::upper(Str::random(24)),
+            'pesapal_checkout_url' => null,
+            'pesapal_status' => 'COMPLETED',
+        ]);
+
+        return $this->localSimulationResponse($payment->refresh());
+    }
+
+    private function localSimulationResponse(Payment $payment): JsonResponse
+    {
+        return response()->json([
+            'message' => 'Local test mode skipped Pesapal checkout.',
+            'data' => [
+                'checkout_completed' => true,
+                'local_simulation' => true,
+                'payment_id' => $payment->getKey(),
+                'installment_id' => $payment->installment_id,
+                'amount' => $payment->amount,
+                'payment_method' => $payment->payment_method,
+                'payment_status' => $payment->status,
+                'gateway_status' => $payment->pesapal_status,
+                'reference' => $payment->reference,
+            ],
+        ]);
     }
 
     private function applyAgencyGatewayPayment(Payment $payment, ?User $user): void
