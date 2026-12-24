@@ -9,7 +9,6 @@ use App\Models\Organisation;
 use App\Models\VehicleQuotation;
 use App\Models\VehicleSalesOrder;
 use App\Support\CommercialPdfDocument;
-use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -69,6 +68,7 @@ class AdminVehicleSalesOrderController extends Controller
     public function update(StoreVehicleSalesOrderRequest $request, VehicleSalesOrder $salesOrder): JsonResponse
     {
         abort_unless($salesOrder->organisation_id === Organisation::query()->value('id'), 404);
+        abort_unless($salesOrder->status === 'confirmed', 409, 'Only confirmed sales orders can be edited.');
 
         return $this->save($request, $salesOrder);
     }
@@ -116,7 +116,7 @@ class AdminVehicleSalesOrderController extends Controller
             'doc_number' => (string) $salesOrder->order_number,
             'status' => (string) $salesOrder->status,
             'org_name' => $organisation->name ?? 'ENERSCI Ltd',
-            'org_sub' => 'Tanzania · ' . ($organisation->currency ?: 'TZS'),
+            'org_sub' => 'Tanzania · '.($organisation->currency ?: 'TZS'),
             'meta_left' => [
                 ['To', (string) ($salesOrder->agency?->name ?? '-')],
                 ['Region', (string) ($salesOrder->agency?->region?->name ?? '-')],
@@ -237,7 +237,7 @@ class AdminVehicleSalesOrderController extends Controller
 
         $salesOrder->update([
             'status' => 'cancelled',
-            'notes' => $note !== '' ? trim(($salesOrder->notes ? $salesOrder->notes . "\n" : '') . 'Cancelled: ' . $note) : $salesOrder->notes,
+            'notes' => $note !== '' ? trim(($salesOrder->notes ? $salesOrder->notes."\n" : '').'Cancelled: '.$note) : $salesOrder->notes,
         ]);
 
         return response()->json([

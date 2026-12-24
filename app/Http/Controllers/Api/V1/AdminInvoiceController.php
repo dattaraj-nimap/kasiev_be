@@ -9,7 +9,6 @@ use App\Models\Invoice;
 use App\Models\Organisation;
 use App\Models\VehicleSalesOrder;
 use App\Support\CommercialPdfDocument;
-use App\Support\SimplePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -71,7 +70,7 @@ class AdminInvoiceController extends Controller
     public function update(StoreInvoiceRequest $request, Invoice $invoice): JsonResponse
     {
         abort_unless($invoice->organisation_id === Organisation::query()->value('id'), 404);
-        abort_unless(in_array($invoice->status, ['draft', 'issued', 'overdue'], true), 409, 'Only unpaid invoices can be edited.');
+        abort_unless($invoice->status === 'draft', 409, 'Only draft invoices can be edited. Issued invoices cannot be changed.');
 
         return $this->save($request, $invoice);
     }
@@ -117,7 +116,7 @@ class AdminInvoiceController extends Controller
             'doc_number' => (string) $invoice->invoice_number,
             'status' => (string) $invoice->status,
             'org_name' => $organisation->name ?? 'ENERSCI Ltd',
-            'org_sub' => 'Tanzania · ' . ($organisation->currency ?: 'TZS'),
+            'org_sub' => 'Tanzania · '.($organisation->currency ?: 'TZS'),
             'meta_left' => [
                 ['Bill To', (string) ($invoice->salesOrder->agency?->name ?? '-')],
                 ['Region', (string) ($invoice->salesOrder->agency?->region?->name ?? '-')],

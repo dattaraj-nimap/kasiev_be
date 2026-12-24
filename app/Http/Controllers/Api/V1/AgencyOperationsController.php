@@ -249,7 +249,7 @@ class AgencyOperationsController extends Controller
             'support' => $this->validateSupport($request),
             'installments' => $request->validate(['leaseRef' => ['required', 'integer'], 'name' => ['required', 'string', 'max:150'], 'sequence' => ['required', 'integer', 'min:1', 'max:3660'], 'amount' => ['required', 'numeric', 'gt:0'], 'due' => ['required', 'date_format:Y-m-d'], 'expectedDate' => ['nullable', 'date_format:Y-m-d'], 'notes' => ['nullable', 'string', 'max:2000']]),
             'payments' => $request->validate(['leaseRef' => ['nullable', 'integer', 'required_without:saleRef'], 'saleRef' => ['nullable', 'integer', 'required_without:leaseRef'], 'name' => ['required', 'string', 'max:150'], 'payer' => ['nullable', 'string', 'max:150'], 'amount' => ['required', 'numeric', 'gt:0'], 'currency' => ['nullable', 'string', 'size:3'], 'date' => ['required', 'date_format:Y-m-d'], 'settledDate' => ['nullable', 'date_format:Y-m-d'], 'method' => ['nullable', 'string', 'max:60'], 'payment_method' => ['required', 'string', 'max:60'], 'reference' => ['required', 'string', 'max:120'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]),
-            'drivers' => $request->validate(['name' => ['required', 'string', 'max:180'], 'email' => ['required', 'email', 'max:255'], 'contact' => ['required', 'string', 'max:30'], 'region_id' => ['required', 'integer', 'exists:regions,id'], 'address' => ['nullable', 'string', 'max:1000'], 'date_of_birth' => ['nullable', 'date_format:Y-m-d'], 'gender' => ['nullable', 'string', 'max:30'], 'identityType' => ['nullable', 'string', 'max:40'], 'license_number' => ['required', 'string', 'max:120'], 'licenceClass' => ['nullable', 'string', 'max:100'], 'license_expires_at' => ['nullable', 'date_format:Y-m-d'], 'verification' => ['nullable', 'in:pending,verified,rejected,Pending,Verified,Rejected'], 'operatingUse' => ['nullable', 'string', 'max:80'], 'operatorPermit' => ['nullable', 'string', 'max:100'], 'permitExpiry' => ['nullable', 'date_format:Y-m-d'], 'district' => ['nullable', 'string', 'max:100'], 'ward' => ['nullable', 'string', 'max:100'], 'emergency_contact_name' => ['nullable', 'string', 'max:180'], 'emergency_contact_phone' => ['nullable', 'string', 'max:30'], 'driving_since' => ['nullable', 'date_format:Y-m-d'], 'risk' => ['nullable', 'string', 'max:30'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]),
+            'drivers' => $request->validate(['name' => ['required', 'string', 'max:180'], 'email' => ['required', 'email', 'max:255'], 'contact' => ['required', 'string', 'max:30'], 'region_id' => ['required', 'integer', 'exists:regions,id'], 'address' => ['nullable', 'string', 'max:1000'], 'date_of_birth' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now('Africa/Dar_es_Salaam')->subYears(18)->toDateString()], 'gender' => ['nullable', 'string', 'max:30'], 'identityType' => ['nullable', 'string', 'max:40'], 'license_number' => ['required', 'string', 'max:120'], 'licenceClass' => ['nullable', 'string', 'max:100'], 'license_expires_at' => ['nullable', 'date_format:Y-m-d', 'after:today'], 'verification' => ['nullable', 'in:pending,verified,rejected,Pending,Verified,Rejected'], 'operatingUse' => ['nullable', 'string', 'max:80'], 'operatorPermit' => ['nullable', 'string', 'max:100'], 'permitExpiry' => ['nullable', 'date_format:Y-m-d'], 'district' => ['nullable', 'string', 'max:100'], 'ward' => ['nullable', 'string', 'max:100'], 'emergency_contact_name' => ['nullable', 'string', 'max:180'], 'emergency_contact_phone' => ['nullable', 'string', 'max:30'], 'driving_since' => ['nullable', 'date_format:Y-m-d'], 'risk' => ['nullable', 'string', 'max:30'], 'notes' => ['nullable', 'string', 'max:2000'], 'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]),
         };
         if ($module === 'agreements') {
             return $this->storeAgreement($request, $agency, $context, $values);
@@ -639,7 +639,7 @@ class AgencyOperationsController extends Controller
     private function storeHandover(Request $request, Agency $agency, array $context, array $values): JsonResponse
     {
         $lease = Lease::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->with(['vehicle', 'driver'])->findOrFail($values['leaseRef']);
-        abort_unless(in_array($lease->status, ['pending', 'active'], true), 409, 'A handover can only be created for a pending or active lease.');
+        abort_unless(in_array($lease->status, ['approved', 'active'], true), 409, 'The lease must be approved before vehicle handover can be recorded.');
         abort_unless((int) $lease->vehicle_id === (int) $values['vehicleRef'] && (int) $lease->driver_id === (int) $values['driverRef'], 422, 'Vehicle and driver must match the selected lease agreement.');
         $gallery = collect($request->file('gallery', []))->map(fn ($file): array => ['path' => $file->store('handover-gallery', 'local'), 'name' => $file->getClientOriginalName()])->values()->all();
         $id = DB::table('handover_records')->insertGetId([
@@ -665,6 +665,7 @@ class AgencyOperationsController extends Controller
         abort_if($record->status === 'complete', 409, 'Completed handovers cannot be edited.');
         abort_unless($agency, 422, 'agency_id is required for a superadmin request.');
         $lease = Lease::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->findOrFail($values['leaseRef']);
+        abort_unless(in_array($lease->status, ['approved', 'active'], true), 409, 'The lease must be approved before vehicle handover can be recorded.');
         abort_unless((int) $lease->vehicle_id === (int) $values['vehicleRef'] && (int) $lease->driver_id === (int) $values['driverRef'], 422, 'Vehicle and driver must match the selected lease agreement.');
         $file = $request->file('attachment');
         $gallery = json_decode($record->gallery ?? '[]', true) ?: [];
@@ -858,7 +859,7 @@ class AgencyOperationsController extends Controller
     private function updateDriver(Request $request, array $context, ?Agency $agency, int $id): Driver
     {
         $driver = Driver::query()->where('organisation_id', $context['organisation_id'])->when($agency, fn (Builder $q) => $q->where('agency_id', $agency->id))->with('user')->findOrFail($id);
-        $values = $request->validate(['name' => ['sometimes', 'string', 'max:180'], 'email' => ['sometimes', 'email', 'max:255', Rule::unique('users', 'email')->ignore($driver->user_id)], 'contact' => ['sometimes', 'string', 'max:30'], 'region_id' => ['sometimes', 'integer', 'exists:regions,id'], 'address' => ['sometimes', 'nullable', 'string', 'max:1000'], 'date_of_birth' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'gender' => ['sometimes', 'nullable', 'string', 'max:30'], 'identityType' => ['sometimes', 'nullable', 'string', 'max:40'], 'licenceClass' => ['sometimes', 'nullable', 'string', 'max:100'], 'operatingUse' => ['sometimes', 'nullable', 'string', 'max:80'], 'operatorPermit' => ['sometimes', 'nullable', 'string', 'max:100'], 'permitExpiry' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'district' => ['sometimes', 'nullable', 'string', 'max:100'], 'ward' => ['sometimes', 'nullable', 'string', 'max:100'], 'license_number' => ['sometimes', 'string', 'max:120'], 'license_expires_at' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'emergency_contact_name' => ['sometimes', 'nullable', 'string', 'max:180'], 'emergency_contact_phone' => ['sometimes', 'nullable', 'string', 'max:30'], 'driving_since' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'risk' => ['sometimes', 'nullable', 'string', 'max:30'], 'verification' => ['sometimes', 'in:pending,verified,rejected,Pending,Verified,Rejected'], 'notes' => ['sometimes', 'nullable', 'string', 'max:2000'], 'attachment' => ['sometimes', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]);
+        $values = $request->validate(['name' => ['sometimes', 'string', 'max:180'], 'email' => ['sometimes', 'email', 'max:255', Rule::unique('users', 'email')->ignore($driver->user_id)], 'contact' => ['sometimes', 'string', 'max:30'], 'region_id' => ['sometimes', 'integer', 'exists:regions,id'], 'address' => ['sometimes', 'nullable', 'string', 'max:1000'], 'date_of_birth' => ['sometimes', 'date_format:Y-m-d', 'before_or_equal:'.now('Africa/Dar_es_Salaam')->subYears(18)->toDateString()], 'gender' => ['sometimes', 'nullable', 'string', 'max:30'], 'identityType' => ['sometimes', 'nullable', 'string', 'max:40'], 'licenceClass' => ['sometimes', 'nullable', 'string', 'max:100'], 'operatingUse' => ['sometimes', 'nullable', 'string', 'max:80'], 'operatorPermit' => ['sometimes', 'nullable', 'string', 'max:100'], 'permitExpiry' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'district' => ['sometimes', 'nullable', 'string', 'max:100'], 'ward' => ['sometimes', 'nullable', 'string', 'max:100'], 'license_number' => ['sometimes', 'string', 'max:120'], 'license_expires_at' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'emergency_contact_name' => ['sometimes', 'nullable', 'string', 'max:180'], 'emergency_contact_phone' => ['sometimes', 'nullable', 'string', 'max:30'], 'driving_since' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'risk' => ['sometimes', 'nullable', 'string', 'max:30'], 'verification' => ['sometimes', 'in:pending,verified,rejected,Pending,Verified,Rejected'], 'notes' => ['sometimes', 'nullable', 'string', 'max:2000'], 'attachment' => ['sometimes', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048']]);
         if ($driver->user) {
             $driver->user->update(array_filter(['name' => $values['name'] ?? null, 'email' => isset($values['email']) ? mb_strtolower($values['email']) : null, 'phone' => isset($values['contact']) ? $this->normalizeTanzaniaPhone($values['contact']) : null], fn ($value) => $value !== null));
         }
@@ -1020,8 +1021,8 @@ class AgencyOperationsController extends Controller
                     abort_unless($record->attachment_path, 409, 'Upload handover evidence before marking the handover ready.');
                 } else {
                     $lease = Lease::query()->whereKey($record->lease_id)->lockForUpdate()->firstOrFail();
-                    abort_unless(in_array($lease->status, ['pending', 'active'], true), 409, 'Only a pending or active lease can complete vehicle handover.');
-                    if ($lease->status === 'pending') {
+                    abort_unless(in_array($lease->status, ['approved', 'active'], true), 409, 'The lease must be approved before vehicle handover can be completed.');
+                    if ($lease->status === 'approved') {
                         app(ActivatePendingLease::class)($lease, CarbonImmutable::parse($record->date));
                     }
                 }
@@ -1102,6 +1103,9 @@ class AgencyOperationsController extends Controller
                 abort_if($lease->payments()->where('status', 'pending')->exists(), 409, 'A pending payment must be reviewed first.');
                 $lease->update(['status' => 'completed']);
                 Vehicle::query()->whereKey($lease->vehicle_id)->where('agency_id', $lease->agency_id)->update(['status' => 'available']);
+            } elseif ($values['action'] === 'approve') {
+                abort_unless($lease->status === 'pending', 409, 'Only pending agreements can be approved.');
+                $lease->update(['status' => 'approved']);
             } elseif ($values['action'] === 'active') {
                 abort_unless($lease->status === 'draft', 409, 'Only draft agreements can be activated.');
                 $lease->update(['status' => 'active']);
@@ -1340,7 +1344,7 @@ class AgencyOperationsController extends Controller
     private function storeAgreement(Request $request, Agency $agency, array $context, array $values): JsonResponse
     {
         $driver = Driver::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->where('status', 'active')->findOrFail($values['driver_id']);
-        abort_if($driver->leases()->whereIn('status', ['pending', 'active'])->exists(), 409, 'This driver already has a pending or active agreement.');
+        abort_if($driver->leases()->whereIn('status', ['pending', 'approved', 'active'])->exists(), 409, 'This driver already has a pending or active agreement.');
         abort_if(Lease::query()->where('organisation_id', $context['organisation_id'])->where('lease_number', $values['lease_number'])->exists(), 409, 'This lease number is already in use.');
         $vehicle = Vehicle::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->where('status', 'available')->findOrFail($values['vehicle_id']);
         $agencyAssignment = $vehicle->currentAgencyAssignment()->first();
@@ -1349,7 +1353,10 @@ class AgencyOperationsController extends Controller
         abort_if(($values['plan'] === 'Custom') && blank($values['rationale'] ?? null), 422, 'Custom term rationale is required for the Custom plan.');
         abort_if(isset($values['disclosureDate'], $values['delivered_at']) && $values['disclosureDate'] > $values['delivered_at'], 422, 'Disclosure must be delivered on or before signature.');
         $count = (int) $values['installment_count'];
-        abort_unless((int) round($values['total_amount'] * 100) === (int) round($values['daily_installment'] * 100) * $count, 422, 'Total amount must equal installment amount multiplied by the installment count.');
+        $totalCents = (int) round((float) $values['total_amount'] * 100);
+        $installmentCents = (int) round((float) $values['daily_installment'] * 100);
+        abort_unless($totalCents >= $count, 422, 'The total amount must cover at least TZS 0.01 for each installment.');
+        abort_unless($installmentCents === (int) round($totalCents / $count), 422, 'Installment amount must match the total amount divided by the installment count.');
         $frequency = $values['frequency'] ?? 'Daily';
         $lease = DB::transaction(function () use ($request, $agency, $driver, $vehicle, $values, $count, $frequency): Lease {
             $lease = Lease::query()->create([
@@ -1365,7 +1372,7 @@ class AgencyOperationsController extends Controller
             return $lease->load(['agency:id,name', 'driver.user:id,name', 'vehicle:id,registration_number,model', 'installments']);
         });
 
-        return response()->json(['message' => 'Pending agreement created. Complete vehicle handover to activate the agreement and start installments.', 'data' => $lease], 201);
+        return response()->json(['message' => 'Agreement submitted for approval. Once approved, record the vehicle handover to activate it and start installments.', 'data' => $lease], 201);
     }
 
     private function storeArrears(Request $request, Agency $agency, array $context, array $values): JsonResponse

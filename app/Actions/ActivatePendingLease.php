@@ -11,7 +11,7 @@ class ActivatePendingLease
 {
     public function __invoke(Lease $lease, CarbonImmutable $handoverDate): Lease
     {
-        abort_unless($lease->status === 'pending', 409, 'Only pending leases can be activated by vehicle handover.');
+        abort_unless($lease->status === 'approved', 409, 'Only approved leases can be activated by vehicle handover.');
 
         $vehicle = Vehicle::query()
             ->whereKey($lease->vehicle_id)
@@ -49,13 +49,20 @@ class ActivatePendingLease
             'status' => 'active',
         ]);
 
+        $totalCents = (int) round((float) $lease->total_amount * 100);
+        $installmentCount = (int) $lease->installment_count;
+        abort_unless($totalCents >= $installmentCount, 422, 'The total amount must cover at least TZS 0.01 for each installment.');
+        $baseInstallmentCents = intdiv($totalCents, $installmentCount);
+        $remainderCents = $totalCents % $installmentCount;
         foreach ($dueDates as $index => $dueDate) {
+            $installmentCents = $baseInstallmentCents + ($index < $remainderCents ? 1 : 0);
+
             Installment::query()->create([
                 'lease_id' => $lease->getKey(),
                 'installment_number' => $index + 1,
                 'name' => $lease->name ? $lease->name.' '.($index + 1) : null,
                 'due_date' => $dueDate->toDateString(),
-                'amount' => $lease->daily_installment,
+                'amount' => number_format($installmentCents / 100, 2, '.', ''),
                 'status' => 'due',
             ]);
         }

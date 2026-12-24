@@ -33,7 +33,7 @@ class StoreDriverApplicationRequest extends FormRequest
             'address' => ['nullable', 'string', 'max:1000'],
             'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
             'region_id' => ['nullable', 'integer', 'exists:regions,id'],
-            'date_of_birth' => ['nullable', 'date_format:Y-m-d', 'before:today'],
+            'date_of_birth' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now('Africa/Dar_es_Salaam')->subYears(18)->toDateString()],
             'gender' => ['nullable', 'string', 'max:30'],
             'emergency_contact_name' => ['nullable', 'string', 'max:180'],
             'emergency_contact_phone' => ['nullable', 'string', 'max:30'],
@@ -41,6 +41,15 @@ class StoreDriverApplicationRequest extends FormRequest
             'license_number' => ['required', 'string', 'max:120'],
             'license_expires_at' => ['nullable', 'date_format:Y-m-d', 'after:today'],
             'notes' => ['nullable', 'string', 'max:2000'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'date_of_birth.required' => 'Date of birth is required.',
+            'date_of_birth.before_or_equal' => 'Driver must be at least 18 years old.',
         ];
     }
 

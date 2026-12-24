@@ -56,7 +56,7 @@ class AgencyDriverOperationsController extends Controller
     {
         $agency = $this->currentAgency($request, 'manage_drivers');
         $filters = $request->validate([
-            'status' => ['sometimes', 'in:pending,active,completed'],
+            'status' => ['sometimes', 'in:pending,approved,active,completed'],
             'driver_id' => ['sometimes', 'integer'],
             'search' => ['sometimes', 'string', 'max:180'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
@@ -538,12 +538,14 @@ class AgencyDriverOperationsController extends Controller
     private function createLease(Request $request, Agency $agency, Driver $driver): JsonResponse
     {
         abort_unless($driver->status === 'active', 409, 'Only active drivers can receive a lease.');
-        abort_if($driver->leases()->whereIn('status', ['pending', 'active'])->exists(), 409, 'This driver already has a pending or active lease.');
+        abort_if($driver->leases()->whereIn('status', ['pending', 'approved', 'active'])->exists(), 409, 'This driver already has a pending or active lease.');
 
         $values = $request->validated();
         $totalCents = (int) round((float) $values['total_amount'] * 100);
-        $scheduledCents = (int) round((float) $values['daily_installment'] * 100) * (int) $values['installment_count'];
-        abort_unless($totalCents === $scheduledCents, 422, 'Total amount must equal the daily installment multiplied by the number of days.');
+        $installmentCount = (int) $values['installment_count'];
+        $installmentCents = (int) round((float) $values['daily_installment'] * 100);
+        abort_unless($totalCents >= $installmentCount, 422, 'The total amount must cover at least TZS 0.01 for each installment.');
+        abort_unless($installmentCents === (int) round($totalCents / $installmentCount), 422, 'Installment amount must match the total amount divided by the installment count.');
 
         abort_if(
             Lease::query()->where('organisation_id', $agency->organisation_id)->where('lease_number', $values['lease_number'])->exists(),
@@ -562,7 +564,6 @@ class AgencyDriverOperationsController extends Controller
             abort_unless($agencyAssignment, 409, 'This vehicle has no active agency contract assignment.');
             $vehicle->update(['status' => 'assigned']);
 
-            $installmentCount = (int) $values['installment_count'];
             $lease = Lease::query()->create([
                 'organisation_id' => $agency->organisation_id,
                 'agency_id' => $agency->getKey(),
