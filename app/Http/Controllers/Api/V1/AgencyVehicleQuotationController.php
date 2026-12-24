@@ -10,7 +10,6 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleAgencyAssignment;
 use App\Models\VehicleQuotation;
-use App\Models\VehicleSalesOrder;
 use App\Services\NotificationDispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -117,7 +116,7 @@ class AgencyVehicleQuotationController extends Controller
 
         $quotation->loadMissing('agency:id,name');
         NotificationDispatcher::send('quotation_decided', (int) $quotation->organisation_id, [
-            'quotation_number' => $quotation->quotation_number ?: ('QTN-' . $quotation->id),
+            'quotation_number' => $quotation->quotation_number ?: ('QTN-'.$quotation->id),
             'agency_name' => $quotation->agency?->name ?? 'Agency',
             'decision' => 'approved',
             'decision_note' => (string) ($request->validated('decision_note') ?? ''),
@@ -165,7 +164,7 @@ class AgencyVehicleQuotationController extends Controller
 
         $quotation->loadMissing('agency:id,name');
         NotificationDispatcher::send('quotation_decided', (int) $quotation->organisation_id, [
-            'quotation_number' => $quotation->quotation_number ?: ('QTN-' . $quotation->id),
+            'quotation_number' => $quotation->quotation_number ?: ('QTN-'.$quotation->id),
             'agency_name' => $quotation->agency?->name ?? 'Agency',
             'decision' => 'rejected',
             'decision_note' => $decisionNote,
@@ -187,10 +186,10 @@ class AgencyVehicleQuotationController extends Controller
         $membership = $user->memberships()
             ->where('status', 'active')
             ->whereNotNull('agency_id')
-            ->whereHas('roles.permissions', fn (Builder $query) => $query->where('code', 'manage_agency_users'))
+            ->whereHas('roles.permissions', fn (Builder $query) => $query->whereIn('code', ['quotes.read', 'quotes.approve']))
             ->with('agency')
             ->first();
-        abort_unless($membership?->agency instanceof Agency, 403, 'Only agency administrators can decide quotations.');
+        abort_unless($membership?->agency instanceof Agency, 403, 'An active agency membership with quotation access is required.');
         abort_unless($membership->agency->status === 'active', 403, 'This agency is not active.');
 
         return $membership->agency;

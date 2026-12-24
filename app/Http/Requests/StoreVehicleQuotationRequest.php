@@ -30,7 +30,7 @@ class StoreVehicleQuotationRequest extends FormRequest
             'currency' => ['sometimes', 'in:TZS'],
             'contract_start_date' => ['required', 'date_format:Y-m-d'],
             'contract_end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:contract_start_date'],
-            'valid_until' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:today'],
+            'valid_until' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:'.today('Africa/Dar_es_Salaam')->toDateString()],
             'validity' => ['nullable', 'integer', 'min:1', 'max:365'],
             'discount_amount' => ['sometimes', 'numeric', 'min:0', 'max:999999999999.99'],
             'tax_rate' => ['sometimes', 'numeric', 'min:0', 'max:100'],

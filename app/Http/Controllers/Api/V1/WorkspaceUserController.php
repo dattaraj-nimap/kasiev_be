@@ -8,8 +8,9 @@ use App\Models\Membership;
 use App\Models\Region;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\WorkspaceUserInvitation;
 use App\Services\NotificationDispatcher;
-use App\Support\SimplePdfDocument;
+use App\Support\UserProfilePdfDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -69,7 +70,56 @@ class WorkspaceUserController extends Controller
 
         $memberships->getCollection()->transform(fn (Membership $membership): array => $this->resource($membership));
 
-        return response()->json($memberships);
+        $pendingInvitations = WorkspaceUserInvitation::query()
+            ->leftJoin('regions', 'regions.id', '=', 'workspace_user_invitations.region_id')
+            ->where('workspace_user_invitations.organisation_id', $context['organisation_id'])
+            ->when(! $context['superadmin'], fn ($query) => $query->where('workspace_user_invitations.agency_id', $context['agency_id']))
+            ->whereNull('workspace_user_invitations.accepted_at')
+            ->whereIn('workspace_user_invitations.role_slug', $allowedRoles)
+            ->when(($filters['status'] ?? null) !== null && $filters['status'] !== 'draft', fn ($query) => $query->whereRaw('1 = 0'))
+            ->when($filters['search'] ?? null, function ($query, string $search): void {
+                $query->where(function ($searchQuery) use ($search): void {
+                    $searchQuery->where('workspace_user_invitations.name', 'like', "%{$search}%")
+                        ->orWhere('workspace_user_invitations.email', 'like', "%{$search}%")
+                        ->orWhere('workspace_user_invitations.employee_id', 'like', "%{$search}%");
+                });
+            })
+            ->when($filters['role'] ?? null, fn ($query, string $role) => $query->where('workspace_user_invitations.role_slug', $role))
+            ->when($filters['region'] ?? null, fn ($query, string $region) => $query->where('regions.name', $region))
+            ->when($filters['date_from'] ?? null, fn ($query, string $date) => $query->whereDate('workspace_user_invitations.created_at', '>=', $date))
+            ->when($filters['date_to'] ?? null, fn ($query, string $date) => $query->whereDate('workspace_user_invitations.created_at', '<=', $date))
+            ->orderByDesc('workspace_user_invitations.id')
+            ->get([
+                'workspace_user_invitations.id',
+                'workspace_user_invitations.name',
+                'workspace_user_invitations.email',
+                'workspace_user_invitations.role_slug',
+                'workspace_user_invitations.employee_id',
+                'workspace_user_invitations.phone',
+                'workspace_user_invitations.expires_at',
+                'regions.name as region_name',
+            ])
+            ->map(fn (WorkspaceUserInvitation $invitation): array => [
+                'id' => null,
+                'membership_id' => null,
+                'code' => $invitation->employee_id ?: '—',
+                'name' => $invitation->name,
+                'email' => $invitation->email,
+                'role' => $invitation->role_slug,
+                'region' => $invitation->region_name,
+                'contact' => $invitation->phone,
+                'mfa' => null,
+                'status' => 'draft',
+                'invitation_status' => $invitation->expires_at?->isFuture() ? 'sent' : 'expired',
+                'record_type' => 'invitation',
+            ])
+            ->all();
+
+        $response = $memberships->toArray();
+        $response['pending_invitations'] = $pendingInvitations;
+        $response['total'] = $memberships->total() + count($pendingInvitations);
+
+        return response()->json($response);
     }
 
     public function show(Request $request, int $id): JsonResponse
@@ -211,13 +261,50 @@ class WorkspaceUserController extends Controller
     {
         $context = $this->context($request);
         $membership = $this->membershipQuery($context)->with(['user.region:id,name', 'roles:id,slug,name'])->findOrFail($id);
-        $data = $this->resource($membership, true);
-        $lines = ['User account', 'ID: '.$data['id'], 'Name: '.$data['name'], 'Email: '.$data['email'], 'Role: '.$data['role'], 'Region: '.$data['region'], 'Contact: '.$data['contact'], 'Status: '.$data['status']];
-        foreach (['employeeId', 'organization', 'department', 'jobTitle', 'branch', 'manager', 'timezone', 'preferredLanguage', 'mfa', 'lastLogin', 'locked', 'startDate', 'notes'] as $field) {
-            $lines[] = ucfirst($field).': '.($data[$field] ?? '');
-        }
+        $user = $membership->user;
+        $languageLabels = ['sw' => 'Kiswahili', 'en' => 'English', 'fr' => 'French'];
+        $preferredLanguages = array_map(
+            fn (string $locale): string => $languageLabels[$locale] ?? 'English',
+            $user->preferred_locales ?: [$user->preferred_locale ?: 'en'],
+        );
 
-        return SimplePdfDocument::download('user-'.$data['id'].'.pdf', $lines);
+        return UserProfilePdfDocument::download([
+            'name' => $user->name,
+            'role' => $membership->roles->pluck('name')->implode(', ') ?: 'User',
+            'status' => ucfirst((string) $user->status),
+            'sections' => [
+                [
+                    'title' => 'Contact information',
+                    'fields' => [
+                        ['label' => 'Email', 'value' => $user->email ?: '—'],
+                        ['label' => 'Phone', 'value' => $user->phone ?: '—'],
+                        ['label' => 'Region', 'value' => $user->region?->name ?: '—'],
+                    ],
+                ],
+                [
+                    'title' => 'Work details',
+                    'fields' => [
+                        ['label' => 'Organisation', 'value' => $user->organization ?: '—'],
+                        ['label' => 'Department', 'value' => $user->department ?: '—'],
+                        ['label' => 'Job title', 'value' => $user->job_title ?: '—'],
+                        ['label' => 'Branch', 'value' => $user->branch ?: '—'],
+                        ['label' => 'Manager', 'value' => $user->manager ?: '—'],
+                        ['label' => 'Start date', 'value' => $user->start_date?->format('d M Y') ?? '—'],
+                    ],
+                ],
+                [
+                    'title' => 'Account and preferences',
+                    'fields' => [
+                        ['label' => 'Preferred languages', 'value' => implode(', ', $preferredLanguages)],
+                        ['label' => 'Time zone', 'value' => $user->timezone ?: 'Africa/Dar_es_Salaam'],
+                        ['label' => 'Two-factor status', 'value' => $user->mfa_status ?: '—'],
+                        ['label' => 'Account access', 'value' => $user->account_locked ? 'Locked' : 'Available'],
+                        ['label' => 'Last sign-in', 'value' => $user->last_login_at?->format('d M Y, H:i') ?? '—'],
+                    ],
+                ],
+            ],
+            'notes' => $user->notes,
+        ]);
     }
 
     private function validateUser(Request $request, array $context, bool $creating, ?int $userId = null): array
@@ -298,7 +385,7 @@ class WorkspaceUserController extends Controller
         $user = $membership->user;
         $role = $membership->roles->first();
         $data = [
-            'id' => $user->id, 'membership_id' => $membership->id, 'code' => 'USR-'.str_pad((string) $user->id, 6, '0', STR_PAD_LEFT),
+            'id' => $user->id, 'membership_id' => $membership->id, 'code' => $user->employee_id ?: '—',
             'name' => $user->name, 'email' => $user->email, 'role' => $role?->slug, 'region' => $user->region?->name,
             'contact' => $user->phone, 'lastName' => $user->last_name, 'employeeId' => $user->employee_id,
             'organization' => $user->organization, 'department' => $user->department, 'jobTitle' => $user->job_title, 'branch' => $user->branch,
@@ -309,7 +396,26 @@ class WorkspaceUserController extends Controller
             'agency_id' => $membership->agency_id, 'agency' => $membership->agency?->name,
         ];
         if ($includeAudit) {
-            $data['audit'] = DB::table('audit_events')->where('subject_type', Membership::class)->where('subject_id', $membership->id)->orderBy('id')->get()->map(fn (object $event): array => ['date' => $event->created_at, 'actor' => User::query()->whereKey($event->actor_id)->value('name'), 'action' => $event->event, 'notes' => data_get(json_decode($event->metadata ?? '{}', true), 'note')])->all();
+            $data['audit'] = DB::table('audit_events')
+                ->where('subject_type', Membership::class)
+                ->where('subject_id', $membership->id)
+                ->orderBy('id')
+                ->get()
+                ->map(function (object $event): array {
+                    $metadata = json_decode($event->metadata ?? '{}', true) ?: [];
+                    $notes = $metadata['note'] ?? null;
+                    if ($notes === null && $event->event === 'workspace.staff_invitation_claimed' && isset($metadata['role'])) {
+                        $notes = 'Role: '.ucwords(str_replace('-', ' ', (string) $metadata['role']));
+                    }
+
+                    return [
+                        'date' => $event->created_at,
+                        'actor' => User::query()->whereKey($event->actor_id)->value('name'),
+                        'action' => $event->event,
+                        'notes' => $notes,
+                    ];
+                })
+                ->all();
         }
 
         return $data;

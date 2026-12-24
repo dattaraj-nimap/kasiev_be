@@ -183,13 +183,13 @@ Route::prefix('v1')->group(function (): void {
         Route::patch('agency/vehicles/{vehicle}', [AgencyVehicleController::class, 'update'])
             ->middleware('permission:manage_drivers');
         Route::get('agency/vehicle-quotations', [AgencyVehicleQuotationController::class, 'index'])
-            ->middleware('permission:manage_agency_users');
+            ->middleware('permission:quotes.read');
         Route::get('agency/vehicle-quotations/{quotation}', [AgencyVehicleQuotationController::class, 'show'])
-            ->middleware('permission:manage_agency_users');
+            ->middleware('permission:quotes.read');
         Route::post('agency/vehicle-quotations/{quotation}/approve', [AgencyVehicleQuotationController::class, 'approve'])
-            ->middleware('permission:manage_agency_users');
+            ->middleware('permission:quotes.approve');
         Route::post('agency/vehicle-quotations/{quotation}/reject', [AgencyVehicleQuotationController::class, 'reject'])
-            ->middleware('permission:manage_agency_users');
+            ->middleware('permission:quotes.approve');
         Route::get('agency/drivers', [AgencyWorkspaceController::class, 'drivers'])
             ->middleware('permission:manage_drivers');
         Route::get('agency/drivers/{driver}', [AgencyWorkspaceController::class, 'driver'])

@@ -12,7 +12,7 @@ class DecideVehicleQuotationRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('manage_agency_users') ?? false;
+        return $this->user()?->hasPermission('quotes.approve') ?? false;
     }
 
     /**
