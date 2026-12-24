@@ -35,7 +35,7 @@ class StoreDriverInvitationRequest extends FormRequest
             'gender' => ['nullable', 'string', 'max:30'],
             'emergency_contact_name' => ['nullable', 'string', 'max:180'],
             'emergency_contact_phone' => ['nullable', 'string', 'max:30'],
-            'driving_since' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'driving_since' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:'.today('Africa/Dar_es_Salaam')->toDateString()],
             'license_number' => ['required', 'string', 'max:120'],
             'license_expires_at' => ['nullable', 'date_format:Y-m-d', 'after:today'],
             'notes' => ['nullable', 'string', 'max:2000'],
