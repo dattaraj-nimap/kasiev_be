@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Agency;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -23,6 +24,7 @@ class AgencyResource extends JsonResource
 
         return [
             'id' => $agency->id,
+            'code' => RecordCode::for('agencies', $agency->id),
             'name' => $agency->name,
             'business_id' => $agency->business_id,
             'tax_id' => $agency->tax_id,

@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\VehicleQuotation;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,6 +21,7 @@ class VehicleQuotationResource extends JsonResource
 
         return [
             'id' => $quotation->id,
+            'code' => RecordCode::for('quotations', $quotation->id),
             'name' => $quotation->name,
             'quote_number' => $quotation->quote_number,
             'status' => $quotation->status,

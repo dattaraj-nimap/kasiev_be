@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Models\Application;
 use App\Models\Region;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -45,6 +46,7 @@ class AgentApplicationResource extends JsonResource
 
         return [
             'id' => $application->id,
+            'code' => RecordCode::for('agent-applications', $application->id),
             'organisation_id' => $application->organisation_id,
             'agency_id' => $application->agency_id,
             'agency_admin_user_id' => $application->applicant_user_id,

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\AgencyResource;
 use App\Models\Agency;
 use App\Models\Organisation;
+use App\Support\RecordCode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -28,7 +29,7 @@ class AgencyController extends Controller
         return response()->json([
             'data' => $agencies->map(fn (Agency $agency): array => [
                 'id' => $agency->id,
-                'agentCode' => 'AGT-'.str_pad((string) $agency->id, 4, '0', STR_PAD_LEFT),
+                'agentCode' => RecordCode::for('agencies', $agency->id),
                 'name' => $agency->name,
                 'region' => $agency->region ? [
                     'id' => $agency->region->id,

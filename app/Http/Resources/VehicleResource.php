@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Vehicle;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,6 +21,7 @@ class VehicleResource extends JsonResource
 
         return [
             'id' => $vehicle->id,
+            'code' => RecordCode::for('vehicles', $vehicle->id),
             'registration_number' => $vehicle->registration_number,
             'manufacturer' => $vehicle->manufacturer,
             'manufacturer_id' => $vehicle->manufacturer_id,

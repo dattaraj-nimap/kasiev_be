@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Invoice;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -16,6 +17,7 @@ class InvoiceResource extends JsonResource
 
         return [
             'id' => $invoice->id,
+            'code' => RecordCode::for('invoices', $invoice->id),
             'invoice_number' => $invoice->invoice_number,
             'name' => $invoice->name,
             'status' => $invoice->status,

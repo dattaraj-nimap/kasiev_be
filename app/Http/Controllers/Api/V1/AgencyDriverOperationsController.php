@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\NotificationDispatcher;
 use App\Services\PesapalClient;
+use App\Support\RecordCode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -369,7 +370,7 @@ class AgencyDriverOperationsController extends Controller
         $payment->loadMissing('driver.user');
         NotificationDispatcher::send('payment_reviewed', (int) $payment->organisation_id, [
             'driver_name' => $payment->driver?->user?->name ?? 'Driver',
-            'reference' => $payment->reference ?: ('PAY-'.$payment->id),
+            'reference' => $payment->reference ?: RecordCode::for('payments', $payment->id),
             'amount' => number_format((float) $payment->amount, 0),
             'decision' => 'approved',
             'review_note' => 'Confirmed and installment marked paid.',
@@ -402,7 +403,7 @@ class AgencyDriverOperationsController extends Controller
         $payment->loadMissing('driver.user');
         NotificationDispatcher::send('payment_reviewed', (int) $payment->organisation_id, [
             'driver_name' => $payment->driver?->user?->name ?? 'Driver',
-            'reference' => $payment->reference ?: ('PAY-'.$payment->id),
+            'reference' => $payment->reference ?: RecordCode::for('payments', $payment->id),
             'amount' => number_format((float) $payment->amount, 0),
             'decision' => 'rejected',
             'review_note' => $validated['review_note'],
@@ -590,7 +591,7 @@ class AgencyDriverOperationsController extends Controller
             ? trim(($lease->vehicle->registration_number ?: '').($lease->vehicle->model ? ' · '.$lease->vehicle->model : ''))
             : 'Assigned vehicle';
         NotificationDispatcher::send('lease_activated', (int) $lease->organisation_id, [
-            'lease_number' => $lease->lease_number ?: ('LEASE-'.$lease->id),
+            'lease_number' => $lease->lease_number ?: RecordCode::for('agreements', $lease->id),
             'driver_name' => $driver->user?->name ?? 'Driver',
             'vehicle' => $vehicleLabel,
             'amount' => number_format((float) $lease->total_amount, 0),

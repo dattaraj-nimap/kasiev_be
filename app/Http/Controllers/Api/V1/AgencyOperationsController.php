@@ -22,6 +22,8 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\NotificationDispatcher;
 use App\Services\PesapalClient;
+use App\Support\HandoverPdfDocument;
+use App\Support\RecordCode;
 use App\Support\SimplePdfDocument;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -44,6 +46,22 @@ class AgencyOperationsController extends Controller
 
     public function options(Request $request): JsonResponse
     {
+        $availableGroups = [
+            'agencies', 'drivers', 'leases', 'overdue_installments', 'vehicles', 'handover_vehicles',
+            'payments', 'invoices', 'support_categories', 'assignees', 'regions', 'districts',
+            'vehicle_manufacturers', 'vehicle_models', 'agent_applications',
+        ];
+        $requestedGroups = $request->query('only');
+        if (is_string($requestedGroups) && trim($requestedGroups) !== '') {
+            $requestedGroups = array_values(array_intersect(
+                $availableGroups,
+                array_unique(array_filter(array_map('trim', explode(',', $requestedGroups))))
+            ));
+        } else {
+            $requestedGroups = null;
+        }
+        $wants = static fn (string $group): bool => $requestedGroups === null || in_array($group, $requestedGroups, true);
+
         $user = $request->user();
         $isSupportOfficer = $user?->memberships()
             ->where('status', 'active')
@@ -55,28 +73,40 @@ class AgencyOperationsController extends Controller
             : ($user?->hasPermission('manage_collections') ? 'manage_collections' : ($isSupportOfficer ? 'support.read' : 'manage_collections'));
         $context = $this->context($request, $permission);
         if ($context['support_officer']) {
-            return response()->json(['data' => [
-                'support_categories' => DB::table('support_categories')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
-                'assignees' => $this->supportAssignees($context['organisation_id']),
-            ]]);
+            $supportOptions = [];
+            if ($wants('support_categories')) {
+                $supportOptions['support_categories'] = DB::table('support_categories')
+                    ->where('active', true)->orderBy('name')->get(['id', 'name', 'active']);
+            }
+            if ($wants('assignees')) {
+                $supportOptions['assignees'] = $this->supportAssignees($context['organisation_id']);
+            }
+
+            return response()->json(['data' => $supportOptions]);
         }
         $agencyId = $context['agency_id'] ?? $request->integer('agency_id');
         $this->assertAgencyAccess($context, $agencyId);
 
-        $agencies = $context['superadmin']
-            ? Agency::query()->where('organisation_id', $context['organisation_id'])->where('status', 'active')->orderBy('name')->get(['id', 'name', 'region_id'])
-            : Agency::query()->whereKey($agencyId)->get(['id', 'name', 'region_id']);
-        $drivers = Driver::query()->where('organisation_id', $context['organisation_id'])
-            ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
-            ->where('status', 'active')->with('user:id,name,phone')->orderBy('id')->get();
-        $leases = Lease::query()->where('organisation_id', $context['organisation_id'])
-            ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
-            ->with(['driver.user:id,name', 'vehicle:id,registration_number'])->orderByDesc('id')->get();
-        $vehicles = Vehicle::query()->where('organisation_id', $context['organisation_id'])
-            ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
-            ->where('status', 'available')->orderBy('registration_number')->get(['id', 'agency_id', 'registration_number', 'manufacturer', 'model']);
-        $overdueInstallments = $request->boolean('include_overdue_installments')
-            ? Installment::query()
+        $options = [];
+        if ($wants('agencies')) {
+            $options['agencies'] = $context['superadmin']
+                ? Agency::query()->where('organisation_id', $context['organisation_id'])->where('status', 'active')->orderBy('name')->get(['id', 'name', 'region_id'])
+                : Agency::query()->whereKey($agencyId)->get(['id', 'name', 'region_id']);
+        }
+        if ($wants('drivers')) {
+            $options['drivers'] = Driver::query()->where('organisation_id', $context['organisation_id'])
+                ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
+                ->where('status', 'active')->with('user:id,name,phone')->orderBy('id')->get()
+                ->map(fn (Driver $driver): array => ['id' => $driver->id, 'code' => RecordCode::for('drivers', $driver->id), 'agency_id' => $driver->agency_id, 'driver_number' => $driver->driver_number, 'name' => $driver->user?->name, 'phone' => $driver->user?->phone]);
+        }
+        if ($wants('leases')) {
+            $options['leases'] = Lease::query()->where('organisation_id', $context['organisation_id'])
+                ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
+                ->with(['driver.user:id,name', 'vehicle:id,registration_number'])->orderByDesc('id')->get()
+                ->map(fn (Lease $lease): array => ['id' => $lease->id, 'code' => RecordCode::for('agreements', $lease->id), 'agency_id' => $lease->agency_id, 'lease_number' => $lease->lease_number, 'driver_id' => $lease->driver_id, 'driver_name' => $lease->driver?->user?->name, 'vehicle_id' => $lease->vehicle_id, 'vehicle' => $lease->vehicle?->registration_number, 'status' => $lease->status]);
+        }
+        if ($wants('overdue_installments') && $request->boolean('include_overdue_installments')) {
+            $options['overdue_installments'] = Installment::query()
                 ->where('status', 'due')
                 ->whereDate('due_date', '<', now('Africa/Dar_es_Salaam')->toDateString())
                 ->whereHas('lease', fn (Builder $query) => $query
@@ -98,26 +128,54 @@ class AgencyOperationsController extends Controller
                     'amount' => $installment->amount,
                     'due_date' => $installment->due_date?->toDateString(),
                 ])
-                ->values()
-            : [];
+                ->values();
+        }
+        if ($wants('vehicles')) {
+            $options['vehicles'] = Vehicle::query()->where('organisation_id', $context['organisation_id'])
+                ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
+                ->where('status', 'available')->orderBy('registration_number')->get(['id', 'agency_id', 'registration_number', 'manufacturer', 'model']);
+        }
+        if ($wants('handover_vehicles')) {
+            $options['handover_vehicles'] = Vehicle::query()->where('organisation_id', $context['organisation_id'])
+                ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
+                ->where('status', 'assigned')->orderBy('registration_number')->get(['id', 'agency_id', 'registration_number', 'manufacturer', 'model']);
+        }
+        if ($wants('payments')) {
+            $options['payments'] = Payment::query()->where('organisation_id', $context['organisation_id'])
+                ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
+                ->whereIn('status', ['received', 'paid'])->orderByDesc('id')->get(['id', 'agency_id', 'reference', 'amount', 'payment_method', 'status'])
+                ->map(fn (Payment $payment): array => ['id' => $payment->id, 'code' => RecordCode::for('payments', $payment->id), 'agency_id' => $payment->agency_id, 'name' => RecordCode::for('payments', $payment->id).' · TZS '.number_format((float) $payment->amount, 0).' ('.$payment->reference.')', 'reference' => $payment->reference, 'amount' => $payment->amount, 'channel' => $payment->channel ?? $payment->payment_method, 'status' => $payment->status]);
+        }
+        if ($wants('invoices')) {
+            $options['invoices'] = Invoice::query()->where('organisation_id', $context['organisation_id'])
+                ->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))
+                ->get(['id', 'agency_id', 'invoice_number', 'total_amount']);
+        }
+        if ($wants('support_categories')) {
+            $options['support_categories'] = DB::table('support_categories')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']);
+        }
+        if ($wants('assignees')) {
+            $options['assignees'] = $this->supportAssignees($context['organisation_id']);
+        }
+        if ($wants('regions')) {
+            $options['regions'] = DB::table('regions')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']);
+        }
+        if ($wants('districts')) {
+            $options['districts'] = DB::table('districts')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']);
+        }
+        if ($wants('vehicle_manufacturers')) {
+            $options['vehicle_manufacturers'] = DB::table('vehicle_manufacturers')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']);
+        }
+        if ($wants('vehicle_models')) {
+            $options['vehicle_models'] = DB::table('vehicle_models')->join('vehicle_manufacturers', 'vehicle_manufacturers.id', '=', 'vehicle_models.manufacturer_id')->where('vehicle_models.active', true)->where('vehicle_manufacturers.active', true)->orderBy('vehicle_models.name')->get(['vehicle_models.id', 'vehicle_models.manufacturer_id', 'vehicle_models.name', 'vehicle_models.active']);
+        }
+        if ($wants('agent_applications')) {
+            $options['agent_applications'] = $context['superadmin']
+                ? Application::query()->where('organisation_id', $context['organisation_id'])->where('type', 'agent')->with('agency:id,name')->orderByDesc('id')->get()->map(fn (Application $application): array => ['id' => $application->id, 'agency_id' => $application->agency_id, 'name' => data_get($application->details, 'name'), 'email' => data_get($application->details, 'email'), 'region' => data_get($application->details, 'region'), 'status' => $application->status, 'agency' => $application->agency?->name])
+                : [];
+        }
 
-        return response()->json(['data' => [
-            'agencies' => $agencies,
-            'drivers' => $drivers->map(fn (Driver $driver): array => ['id' => $driver->id, 'agency_id' => $driver->agency_id, 'driver_number' => $driver->driver_number, 'name' => $driver->user?->name, 'phone' => $driver->user?->phone]),
-            'leases' => $leases->map(fn (Lease $lease): array => ['id' => $lease->id, 'agency_id' => $lease->agency_id, 'lease_number' => $lease->lease_number, 'driver_id' => $lease->driver_id, 'driver_name' => $lease->driver?->user?->name, 'vehicle_id' => $lease->vehicle_id, 'vehicle' => $lease->vehicle?->registration_number, 'status' => $lease->status]),
-            'overdue_installments' => $overdueInstallments,
-            'vehicles' => $vehicles,
-            'handover_vehicles' => Vehicle::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->where('status', 'assigned')->orderBy('registration_number')->get(['id', 'agency_id', 'registration_number', 'manufacturer', 'model']),
-            'payments' => Payment::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->whereIn('status', ['received', 'paid'])->orderByDesc('id')->get(['id', 'agency_id', 'reference', 'amount', 'payment_method', 'status'])->map(fn (Payment $payment): array => ['id' => $payment->id, 'agency_id' => $payment->agency_id, 'name' => 'PAY-'.$payment->id.' · TZS '.number_format((float) $payment->amount, 0).' ('.$payment->reference.')', 'reference' => $payment->reference, 'amount' => $payment->amount, 'channel' => $payment->channel ?? $payment->payment_method, 'status' => $payment->status]),
-            'invoices' => Invoice::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $query) => $query->where('agency_id', $agencyId))->get(['id', 'agency_id', 'invoice_number', 'total_amount']),
-            'support_categories' => DB::table('support_categories')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
-            'assignees' => $this->supportAssignees($context['organisation_id']),
-            'regions' => DB::table('regions')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
-            'districts' => DB::table('districts')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
-            'vehicle_manufacturers' => DB::table('vehicle_manufacturers')->where('active', true)->orderBy('name')->get(['id', 'name', 'active']),
-            'vehicle_models' => DB::table('vehicle_models')->join('vehicle_manufacturers', 'vehicle_manufacturers.id', '=', 'vehicle_models.manufacturer_id')->where('vehicle_models.active', true)->where('vehicle_manufacturers.active', true)->orderBy('vehicle_models.name')->get(['vehicle_models.id', 'vehicle_models.manufacturer_id', 'vehicle_models.name', 'vehicle_models.active']),
-            'agent_applications' => $context['superadmin'] ? Application::query()->where('organisation_id', $context['organisation_id'])->where('type', 'agent')->with('agency:id,name')->orderByDesc('id')->get()->map(fn (Application $application): array => ['id' => $application->id, 'agency_id' => $application->agency_id, 'name' => data_get($application->details, 'name'), 'email' => data_get($application->details, 'email'), 'region' => data_get($application->details, 'region'), 'status' => $application->status, 'agency' => $application->agency?->name]) : [],
-        ]]);
+        return response()->json(['data' => $options]);
     }
 
     public function index(Request $request, string $module): JsonResponse
@@ -198,6 +256,7 @@ class AgencyOperationsController extends Controller
         if ($module === 'arrears') {
             $items = array_map(function (object $row): array {
                 $data = (array) $row;
+                $data['code'] = RecordCode::for('arrears', $data['id']);
                 $attachment = ! empty($data['attachment_path']) ? ['available' => true, 'name' => $data['attachment_name'] ?? null, 'download_url' => route('api.v1.workspace.attachment', ['module' => 'arrears', 'id' => $data['id']])] : null;
                 unset($data['attachment_path'], $data['attachment_name']);
                 $data['attachment'] = $attachment;
@@ -222,6 +281,22 @@ class AgencyOperationsController extends Controller
         }
         if ($module === 'payments') {
             $items = array_map(fn (Payment $payment): array => (new PaymentResource($payment))->toArray($request), $items);
+        }
+        if ($module === 'installments') {
+            $items = array_map(function (Installment $installment): array {
+                $data = $installment->toArray();
+                $data['code'] = RecordCode::for('installments', $installment->id);
+
+                return $data;
+            }, $items);
+        }
+        if ($module === 'agreements') {
+            $items = array_map(function (Lease $lease): array {
+                $data = $lease->toArray();
+                $data['code'] = RecordCode::for('agreements', $lease->id);
+
+                return $data;
+            }, $items);
         }
 
         return response()->json(['data' => $items, 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()], 'links' => ['first' => $page->url(1), 'last' => $page->url($page->lastPage()), 'prev' => $page->previousPageUrl(), 'next' => $page->nextPageUrl()]]);
@@ -293,7 +368,7 @@ class AgencyOperationsController extends Controller
             $attachment = isset($details['attachment_path']) ? ['available' => true, 'name' => $details['attachment_name'] ?? null, 'download_url' => route('api.v1.workspace.attachment', ['module' => 'drivers', 'id' => $application->id, 'record_type' => 'application'])] : null;
             unset($details['attachment_path'], $details['attachment_name']);
 
-            return response()->json(['data' => ['id' => $application->id, 'record_type' => 'application', 'agency_id' => $application->agency_id, 'agency' => $application->agency?->name, 'status' => $application->status, 'details' => $details, 'attachment' => $attachment, 'submitted_at' => $application->submitted_at?->toISOString(), 'review_note' => $application->review_note]]);
+            return response()->json(['data' => ['id' => $application->id, 'code' => RecordCode::for('driver-applications', $application->id), 'record_type' => 'application', 'agency_id' => $application->agency_id, 'agency' => $application->agency?->name, 'status' => $application->status, 'details' => $details, 'attachment' => $attachment, 'submitted_at' => $application->submitted_at?->toISOString(), 'review_note' => $application->review_note]]);
         }
         $record = match ($module) {
             'agreements' => Lease::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->with(['agency:id,name', 'driver.user:id,name,phone', 'vehicle:id,registration_number,model', 'installments'])->findOrFail($id),
@@ -310,6 +385,7 @@ class AgencyOperationsController extends Controller
         abort_unless($record, 404);
         if ($module === 'arrears') {
             $record = (array) $record;
+            $record['code'] = RecordCode::for('arrears', $record['id']);
             $hasAttachment = ! empty($record['attachment_path']);
             $attachmentName = $record['attachment_name'] ?? null;
             unset($record['attachment_path'], $record['attachment_name']);
@@ -355,6 +431,12 @@ class AgencyOperationsController extends Controller
         if ($record instanceof Payment) {
             return response()->json(['data' => (new PaymentResource($record))->resolve($request)]);
         }
+        if ($record instanceof Installment) {
+            $data = $record->toArray();
+            $data['code'] = RecordCode::for('installments', $record->id);
+
+            return response()->json(['data' => $data]);
+        }
 
         return response()->json(['data' => $record]);
     }
@@ -373,7 +455,7 @@ class AgencyOperationsController extends Controller
             'data' => $requests->getCollection()->map(fn (SupportRequest $supportRequest): array => [
                 'id' => $supportRequest->id,
                 'request_source' => 'driver',
-                'code' => 'SR-'.str_pad((string) $supportRequest->id, 6, '0', STR_PAD_LEFT),
+                'code' => RecordCode::for('support-requests', $supportRequest->id),
                 'name' => $supportRequest->driver?->user?->name ?? 'Driver',
                 'agency_id' => $supportRequest->agency_id,
                 'agency' => $supportRequest->driver?->agency?->name,
@@ -542,7 +624,7 @@ class AgencyOperationsController extends Controller
         $id = DB::table('clearance_records')->insertGetId([
             'organisation_id' => $context['organisation_id'], 'agency_id' => $agency->id, 'lease_id' => $lease->id,
             'vehicle_id' => $lease->vehicle_id, 'driver_id' => $lease->driver_id, 'created_by_user_id' => $request->user()->id,
-            'code' => 'OWN-'.str_pad((string) ((int) DB::table('clearance_records')->max('id') + 1), 6, '0', STR_PAD_LEFT),
+            'code' => RecordCode::for('clearance', (int) DB::table('clearance_records')->max('id') + 1),
             'name' => $values['name'], 'date' => $values['date'], 'transfer_date' => $values['transferDate'] ?? null, 'amount' => $values['amount'],
             'authority' => $values['authority'] ?? null, 'certificate' => $values['certificate'] ?? null, 'checklist' => $values['checklist'] ?? null,
             'notes' => $values['notes'] ?? null, 'attachment_path' => $request->file('attachment')?->store('clearance-documents', 'local'),
@@ -556,6 +638,7 @@ class AgencyOperationsController extends Controller
 
     private function clearanceResource(array $record): array
     {
+        $record['code'] = RecordCode::for('clearance', $record['id']);
         $record['audit'] = json_decode($record['audit'] ?? '[]', true) ?: [];
         $record['lease'] = Lease::query()->whereKey($record['lease_id'])->with(['driver.user:id,name', 'vehicle:id,registration_number,model'])->first(['id', 'lease_number', 'driver_id', 'vehicle_id']);
         $record['lease_code'] = $record['lease']?->lease_number;
@@ -577,7 +660,7 @@ class AgencyOperationsController extends Controller
         $application = Application::query()->where('organisation_id', $context['organisation_id'])->where('type', 'agent')->findOrFail($values['agentRef']);
         $id = DB::table('agent_contracts')->insertGetId([
             'organisation_id' => $context['organisation_id'], 'application_id' => $application->id, 'agency_id' => $application->agency_id,
-            'created_by_user_id' => $request->user()->id, 'code' => 'CTR-'.str_pad((string) ((int) DB::table('agent_contracts')->max('id') + 1), 6, '0', STR_PAD_LEFT),
+            'created_by_user_id' => $request->user()->id, 'code' => RecordCode::for('contracts', (int) DB::table('agent_contracts')->max('id') + 1),
             'name' => $values['name'], 'version' => $values['version'] ?? null, 'date' => $values['date'], 'due_date' => $values['due'],
             'notes' => $values['notes'] ?? null, 'attachment_path' => $request->file('attachment')?->store('agent-contracts', 'local'),
             'attachment_name' => $request->file('attachment')?->getClientOriginalName(), 'status' => 'draft',
@@ -613,6 +696,7 @@ class AgencyOperationsController extends Controller
 
     private function contractResource(array $record): array
     {
+        $record['code'] = RecordCode::for('contracts', $record['id']);
         $application = Application::query()->whereKey($record['application_id'])->with('agency:id,name')->first();
         $details = $application?->details ?? [];
         $record['agent_application'] = ['id' => $application?->id, 'name' => $details['name'] ?? null, 'email' => $details['email'] ?? null, 'agency_id' => $application?->agency_id, 'agency_name' => $application?->agency?->name];
@@ -644,7 +728,7 @@ class AgencyOperationsController extends Controller
         $gallery = collect($request->file('gallery', []))->map(fn ($file): array => ['path' => $file->store('handover-gallery', 'local'), 'name' => $file->getClientOriginalName()])->values()->all();
         $id = DB::table('handover_records')->insertGetId([
             'organisation_id' => $context['organisation_id'], 'agency_id' => $agency->id, 'lease_id' => $lease->id, 'vehicle_id' => $lease->vehicle_id, 'driver_id' => $lease->driver_id,
-            'created_by_user_id' => $request->user()->id, 'code' => 'HDO-'.str_pad((string) ((int) DB::table('handover_records')->max('id') + 1), 6, '0', STR_PAD_LEFT),
+            'created_by_user_id' => $request->user()->id, 'code' => RecordCode::for('handovers', (int) DB::table('handover_records')->max('id') + 1),
             'name' => $values['name'], 'date' => $values['date'], 'site' => $values['site'] ?? null, 'receiver' => $values['receiver'] ?? null,
             'condition' => $values['condition'] ?? 'New', 'odometer' => $values['odometer'] ?? 0, 'battery' => $values['battery'] ?? 100, 'keys' => $values['keys'] ?? 0,
             'charger' => $values['charger'] ?? null, 'checklist' => $values['checklist'] ?? null, 'notes' => $values['notes'] ?? null,
@@ -690,6 +774,7 @@ class AgencyOperationsController extends Controller
 
     private function handoverResource(array $record): array
     {
+        $record['code'] = RecordCode::for('handovers', $record['id']);
         $lease = Lease::query()->whereKey($record['lease_id'])->with(['agency.region:id,name', 'driver.user:id,name', 'vehicle:id,registration_number,model'])->first(['id', 'lease_number', 'agency_id', 'driver_id', 'vehicle_id']);
         $record['lease_code'] = $lease?->lease_number;
         $record['vehicle'] = $lease?->vehicle ? trim($lease->vehicle->registration_number.' · '.($lease->vehicle->model ?? '')) : null;
@@ -721,7 +806,7 @@ class AgencyOperationsController extends Controller
         $payment = Payment::query()->where('organisation_id', $context['organisation_id'])->where('agency_id', $agency->id)->findOrFail($values['paymentRef']);
         $id = DB::table('reconciliation_records')->insertGetId([
             'organisation_id' => $context['organisation_id'], 'agency_id' => $agency->id, 'payment_id' => $payment->id, 'created_by_user_id' => $request->user()->id,
-            'code' => 'REC-'.str_pad((string) ((int) DB::table('reconciliation_records')->max('id') + 1), 6, '0', STR_PAD_LEFT),
+            'code' => RecordCode::for('reconciliation', (int) DB::table('reconciliation_records')->max('id') + 1),
             'name' => $values['name'], 'statement' => $values['statement'], 'settlement_date' => $values['settlementDate'] ?? null,
             'payment_channel' => $values['channel'], 'payment_method' => $values['method'] ?? null, 'external_reference' => $values['reference'],
             'date' => $values['date'] ?? today(), 'amount' => $values['amount'], 'fee' => $values['fee'] ?? 0, 'variance' => $values['variance'] ?? 0,
@@ -761,9 +846,10 @@ class AgencyOperationsController extends Controller
 
     private function reconciliationResource(array $record): array
     {
+        $record['code'] = RecordCode::for('reconciliation', $record['id']);
         $payment = Payment::query()->whereKey($record['payment_id'])->with(['agency.region:id,name'])->first();
         $record['payment'] = $payment ? ['id' => $payment->id, 'reference' => $payment->reference, 'amount' => $payment->amount, 'status' => $payment->status] : null;
-        $record['pay_code'] = $payment ? 'PAY-'.$payment->id : null;
+        $record['pay_code'] = $payment ? RecordCode::for('payments', $payment->id) : null;
         $record['region'] = $payment?->agency?->region?->name;
         $record['statement_reference'] = $record['statement'];
         $record['channel'] = $record['payment_channel'];
@@ -794,7 +880,7 @@ class AgencyOperationsController extends Controller
         abort_unless(DB::table('support_categories')->where('id', $values['category_id'])->where('active', true)->exists(), 422, 'Select an active support category.');
         $id = DB::table('support_tickets')->insertGetId([
             'organisation_id' => $context['organisation_id'], 'agency_id' => $agency->id, 'category_id' => $values['category_id'],
-            'created_by_user_id' => $request->user()->id, 'code' => 'SUP-'.str_pad((string) ((int) DB::table('support_tickets')->max('id') + 1), 6, '0', STR_PAD_LEFT),
+            'created_by_user_id' => $request->user()->id, 'code' => RecordCode::for('support', (int) DB::table('support_tickets')->max('id') + 1),
             'name' => $values['name'], 'contact' => $values['contact'], 'due_date' => $values['due'], 'priority' => $values['priority'] ?? 'Medium',
             'source' => $values['source'] ?? null, 'assignee' => $values['assignee'] ?? null, 'response' => $values['response'] ?? null,
             'resolved_date' => $values['resolvedDate'] ?? null, 'notes' => $values['notes'] ?? null,
@@ -833,7 +919,7 @@ class AgencyOperationsController extends Controller
             if ($assigneeUser) {
                 NotificationDispatcher::send('support_assigned', (int) $context['organisation_id'], [
                     'assignee_name' => $assigneeUser->name,
-                    'ticket_code' => $record->code ?: ('SUP-'.$id),
+                    'ticket_code' => $record->code ?: RecordCode::for('support', $id),
                     'ticket_name' => $values['name'],
                 ], [
                     'users' => [$assigneeUser],
@@ -846,6 +932,7 @@ class AgencyOperationsController extends Controller
 
     private function supportResource(array $record): array
     {
+        $record['code'] = RecordCode::for('support', $record['id']);
         $record['category'] = DB::table('support_categories')->where('id', $record['category_id'])->value('name');
         $record['due'] = $record['due_date'];
         $record['resolvedDate'] = $record['resolved_date'];
@@ -1073,7 +1160,7 @@ class AgencyOperationsController extends Controller
                 if ($assigneeUser) {
                     NotificationDispatcher::send('support_assigned', (int) $context['organisation_id'], [
                         'assignee_name' => $assigneeUser->name,
-                        'ticket_code' => $record->code ?: ('SUP-'.$id),
+                        'ticket_code' => $record->code ?: RecordCode::for('support', $id),
                         'ticket_name' => $record->name,
                     ], [
                         'users' => [$assigneeUser],
@@ -1084,7 +1171,7 @@ class AgencyOperationsController extends Controller
                 $assigneeUser = ! empty($record->assignee) ? User::query()->where('name', $record->assignee)->where('status', 'active')->first() : null;
                 $users = array_values(array_filter([$requester, $assigneeUser]));
                 NotificationDispatcher::send('support_closed', (int) $context['organisation_id'], [
-                    'ticket_code' => $record->code ?: ('SUP-'.$id),
+                    'ticket_code' => $record->code ?: RecordCode::for('support', $id),
                     'ticket_name' => $record->name,
                     'status' => 'resolved',
                     'resolution_note' => $values['note'] ?? '',
@@ -1304,6 +1391,10 @@ class AgencyOperationsController extends Controller
     public function pdf(Request $request, string $module, int $id): Response
     {
         $result = $this->show($request, $module, $id)->getData(true)['data'];
+        if ($module === 'handovers') {
+            return HandoverPdfDocument::download($result);
+        }
+
         $lines = [$module.' record', 'Record ID: '.$id];
         foreach ($result as $key => $value) {
             if (is_scalar($value) || $value === null) {
@@ -1317,10 +1408,10 @@ class AgencyOperationsController extends Controller
     private function driverIndex(array $filters, array $context, ?int $agencyId): JsonResponse
     {
         $drivers = Driver::query()->where('organisation_id', $context['organisation_id'])->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->with(['agency:id,name', 'user:id,name,email,phone', 'region:id,name'])->get()->map(fn (Driver $driver): array => [
-            'id' => $driver->id, 'record_type' => 'driver', 'driver_number' => $driver->driver_number, 'name' => $driver->user?->name, 'email' => $driver->user?->email, 'contact' => $driver->user?->phone, 'agency_id' => $driver->agency_id, 'agency' => $driver->agency?->name, 'region' => $driver->region?->name, 'license_number' => $driver->license_number, 'verification' => $driver->verification_status, 'risk' => $driver->risk_level, 'status' => $driver->status === 'active' ? 'approved' : $driver->status, 'date' => $driver->created_at?->toDateString(),
+            'id' => $driver->id, 'code' => RecordCode::for('drivers', $driver->id), 'record_type' => 'driver', 'driver_number' => $driver->driver_number, 'name' => $driver->user?->name, 'email' => $driver->user?->email, 'contact' => $driver->user?->phone, 'agency_id' => $driver->agency_id, 'agency' => $driver->agency?->name, 'region' => $driver->region?->name, 'license_number' => $driver->license_number, 'verification' => $driver->verification_status, 'risk' => $driver->risk_level, 'status' => $driver->status === 'active' ? 'approved' : $driver->status, 'date' => $driver->created_at?->toDateString(),
         ]);
         $applications = Application::query()->where('organisation_id', $context['organisation_id'])->where('type', 'driver')->whereNull('applicant_user_id')->when($agencyId, fn (Builder $q) => $q->where('agency_id', $agencyId))->with('agency:id,name')->get()->map(fn (Application $app): array => [
-            'id' => $app->id, 'record_type' => 'application', 'name' => $app->details['name'] ?? null, 'email' => $app->details['email'] ?? null, 'contact' => $app->details['contact'] ?? null, 'agency_id' => $app->agency_id, 'agency' => $app->agency?->name, 'region' => Region::query()->whereKey($app->details['region_id'] ?? 0)->value('name'), 'license_number' => $app->details['license_number'] ?? null, 'verification' => $app->details['verification_status'] ?? 'pending', 'risk' => $app->details['risk_level'] ?? null, 'status' => $app->status, 'date' => $app->submitted_at?->toDateString(),
+            'id' => $app->id, 'code' => RecordCode::for('driver-applications', $app->id), 'record_type' => 'application', 'name' => $app->details['name'] ?? null, 'email' => $app->details['email'] ?? null, 'contact' => $app->details['contact'] ?? null, 'agency_id' => $app->agency_id, 'agency' => $app->agency?->name, 'region' => Region::query()->whereKey($app->details['region_id'] ?? 0)->value('name'), 'license_number' => $app->details['license_number'] ?? null, 'verification' => $app->details['verification_status'] ?? 'pending', 'risk' => $app->details['risk_level'] ?? null, 'status' => $app->status, 'date' => $app->submitted_at?->toDateString(),
         ]);
         $records = $drivers->concat($applications)
             ->when($filters['status'] ?? null, fn ($items, $status) => $items->where('status', $status))

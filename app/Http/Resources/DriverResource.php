@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Driver;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,6 +21,7 @@ class DriverResource extends JsonResource
 
         return [
             'id' => $driver->id,
+            'code' => RecordCode::for('drivers', $driver->id),
             'driver_number' => $driver->driver_number,
             'name' => $driver->user?->name,
             'email' => $driver->user?->email,

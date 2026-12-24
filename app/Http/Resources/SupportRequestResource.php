@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\SupportRequest;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -26,6 +27,7 @@ class SupportRequestResource extends JsonResource
 
         return [
             'id' => $supportRequest->id,
+            'code' => RecordCode::for('support-requests', $supportRequest->id),
             'type' => $supportRequest->type,
             'topic' => $supportRequest->topic,
             'message' => $supportRequest->message,

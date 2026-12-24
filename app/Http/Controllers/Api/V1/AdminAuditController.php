@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Organisation;
+use App\Support\RecordCode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,7 @@ class AdminAuditController extends Controller
             });
         $paginator = $query->orderByDesc('audit_events.created_at')->orderByDesc('audit_events.id')
             ->paginate($filters['per_page'] ?? 25)->withQueryString();
+
         return response()->json(['data' => $paginator->getCollection()->map(fn ($row) => $this->resource($row)), 'meta' => [
             'current_page' => $paginator->currentPage(), 'last_page' => $paginator->lastPage(), 'per_page' => $paginator->perPage(), 'total' => $paginator->total(),
         ], 'filters' => $filters]);
@@ -40,6 +42,7 @@ class AdminAuditController extends Controller
     {
         $organisation = Organisation::query()->firstOrFail();
         $row = $this->baseQuery($organisation->getKey())->where('audit_events.id', $id)->firstOrFail();
+
         return response()->json(['data' => $this->resource($row, true)]);
     }
 
@@ -59,7 +62,7 @@ class AdminAuditController extends Controller
             ->join('roles', 'roles.id', '=', 'membership_role.role_id')->where('memberships.user_id', $row->actor_id)->where('memberships.status', 'active')
             ->orderBy('roles.id')->value('roles.name') : null;
         $result = [
-            'id' => $row->id, 'code' => 'AUD-'.str_pad((string) $row->id, 3, '0', STR_PAD_LEFT),
+            'id' => $row->id, 'code' => RecordCode::for('audit', $row->id),
             'name' => $row->event, 'date' => $row->created_at, 'actor' => $row->actor_name,
             'role' => $actorRoles, 'action' => $row->event, 'entity' => $type, 'record_type' => $type,
             'reference' => $meta['reference'] ?? $meta['code'] ?? $meta['lease_number'] ?? null,
@@ -72,6 +75,7 @@ class AdminAuditController extends Controller
                 'before' => $meta['before'] ?? null, 'after' => $meta['after'] ?? null, 'notes' => $meta['notes'] ?? $meta['note'] ?? $meta['decision_note'] ?? null,
                 'metadata' => $meta, 'ip_address' => $row->ip_address, 'updated_at' => $row->updated_at];
         }
+
         return $result;
     }
 }

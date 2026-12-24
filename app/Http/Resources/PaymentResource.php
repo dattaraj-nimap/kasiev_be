@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Payment;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,6 +21,7 @@ class PaymentResource extends JsonResource
 
         return [
             'id' => $payment->id,
+            'code' => RecordCode::for('payments', $payment->id),
             'lease_number' => $payment->lease?->lease_number,
             'invoice_number' => $payment->invoice?->invoice_number,
             'name' => $payment->name,

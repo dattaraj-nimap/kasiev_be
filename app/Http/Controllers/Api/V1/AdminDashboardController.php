@@ -13,6 +13,7 @@ use App\Models\Payment;
 use App\Models\SupportRequest;
 use App\Models\Vehicle;
 use App\Models\VehicleQuotation;
+use App\Support\RecordCode;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -97,7 +98,7 @@ class AdminDashboardController extends Controller
             ])
             ->map(fn ($row): array => [
                 'id' => $row->id,
-                'code' => $row->code ?: ('SUP-'.$row->id),
+                'code' => $row->code ?: RecordCode::for('support', $row->id),
                 'name' => $row->name ?: '—',
                 'agency' => $row->agency_name ?: '—',
                 'priority' => $row->priority ?: 'normal',
@@ -247,7 +248,8 @@ class AdminDashboardController extends Controller
 
                 return [
                     'id' => $lease->id,
-                    'lease_number' => $lease->lease_number ?: ('LEASE-'.$lease->id),
+                    'code' => RecordCode::for('agreements', $lease->id),
+                    'lease_number' => $lease->lease_number ?: RecordCode::for('agreements', $lease->id),
                     'driver' => $lease->driver?->user?->name ?: ($lease->driver?->driver_number ?: '—'),
                     'agency' => $lease->agency?->name ?: '—',
                     'vehicle' => $vehicleLabel ?: '—',
@@ -466,7 +468,7 @@ class AdminDashboardController extends Controller
                 'id' => (int) $payment->getKey(),
                 'driver_name' => $payment->driver?->user?->name ?: 'Driver',
                 'amount' => number_format((float) $payment->amount, 2, '.', ''),
-                'reference' => $payment->reference ?: ('PAY-'.$payment->getKey()),
+                'reference' => $payment->reference ?: RecordCode::for('payments', $payment->getKey()),
                 'date' => ($payment->{$dateField} ?? $payment->submitted_at)?->toISOString(),
                 'due_date' => $payment->due_through?->toDateString(),
                 'due_status' => $payment->due_through?->toDateString() < $today ? 'overdue' : 'due_today',
@@ -544,7 +546,7 @@ class AdminDashboardController extends Controller
                     'type' => 'support',
                     'id' => (int) $ticket->id,
                     'label' => 'Support ticket updated',
-                    'detail' => ($ticket->code ?: ('SUP-'.$ticket->id)).' · '.($ticket->name ?: 'Support ticket'),
+                    'detail' => ($ticket->code ?: RecordCode::for('support', $ticket->id)).' · '.($ticket->name ?: 'Support ticket'),
                     'occurred_at' => (is_array($lastEvent) ? ($lastEvent['date'] ?? null) : null) ?? CarbonImmutable::parse($ticket->updated_at)->toISOString(),
                 ]);
             });

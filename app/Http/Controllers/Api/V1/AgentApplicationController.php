@@ -11,6 +11,7 @@ use App\Models\Organisation;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\NotificationDispatcher;
+use App\Support\RecordCode;
 use App\Support\SimplePdfDocument;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -106,7 +107,7 @@ class AgentApplicationController extends Controller
         $details = $application->details ?? [];
         NotificationDispatcher::send('agent_applied', (int) $organisation->getKey(), [
             'agency_name' => $details['name'] ?? 'Applicant',
-            'application_code' => 'AGT-APP-'.$application->getKey(),
+            'application_code' => RecordCode::for('agent-applications', $application->getKey()),
             'email' => $details['email'] ?? '',
         ]);
 

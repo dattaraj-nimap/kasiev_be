@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Models\Installment;
 use App\Models\Lease;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -21,6 +22,7 @@ class LeaseResource extends JsonResource
 
         return [
             'id' => $lease->id,
+            'code' => RecordCode::for('agreements', $lease->id),
             'lease_number' => $lease->lease_number,
             'name' => $lease->name,
             'plan' => $lease->plan,

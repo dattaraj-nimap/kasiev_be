@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Application;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -27,6 +28,7 @@ class DriverApplicationResource extends JsonResource
 
         return [
             'id' => $application->id,
+            'code' => RecordCode::for('driver-applications', $application->id),
             'agency_id' => $application->agency_id,
             'agency_name' => $application->agency?->name,
             'status' => $application->status,

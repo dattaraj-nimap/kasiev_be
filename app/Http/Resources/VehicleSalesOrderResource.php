@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\VehicleSalesOrder;
+use App\Support\RecordCode;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,6 +21,7 @@ class VehicleSalesOrderResource extends JsonResource
 
         return [
             'id' => $salesOrder->id,
+            'code' => RecordCode::for('sales-orders', $salesOrder->id),
             'name' => $salesOrder->name,
             'order_number' => $salesOrder->order_number,
             'status' => $salesOrder->status,

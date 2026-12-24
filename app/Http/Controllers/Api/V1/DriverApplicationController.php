@@ -17,6 +17,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Notifications\DriverEnrollmentNotification;
 use App\Services\NotificationDispatcher;
+use App\Support\RecordCode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -46,7 +47,7 @@ class DriverApplicationController extends Controller
 
         NotificationDispatcher::send('driver_applied_or_invited', (int) $organisation->getKey(), [
             'driver_name' => $details['name'] ?? 'Driver',
-            'driver_code' => 'DRV-APP-' . $application->getKey(),
+            'driver_code' => RecordCode::for('driver-applications', $application->getKey()),
             'agency_name' => $agency->name,
         ], [
             'agency_id' => $agency->getKey(),
